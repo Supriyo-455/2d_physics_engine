@@ -168,6 +168,7 @@ vec2 FindPolygonCenter(vec2* Vertices, int VerticesCount)
     return vec(SumX / (real32)VerticesCount, SumY / (real32)VerticesCount);
 }
 
+// TODO: SIMD, Transform all 4 box vertices at once
 vec2*
 GetPhysicsBodyTransformedVertices(physics_body2D* Body)
 {
@@ -189,6 +190,7 @@ GetPhysicsBodyTransformedVertices(physics_body2D* Body)
     return Body->TransformedVertices;
 }
 
+// TODO: Compute box AABB without a loop
 inline AABB
 GetAABBFromPhysicsBody(physics_body2D* Body)
 {
@@ -239,6 +241,7 @@ GetAABBFromPhysicsBody(physics_body2D* Body)
 	return Body->Aabb;
 }
 
+// TODO: SIMD, SAT ProjectVertices in 4 lanes
 void
 ProjectVertices(vec2* Vertices, int VerticesCount, vec2 Axis, real32* Min, real32* Max)
 {
@@ -306,6 +309,7 @@ FindClosestVertexOnPolygon(vec2 CircleCenter, vec2* PolygonVertices, int Polygon
     return Result;
 }
 
+// TODO: Physics Integration Substep Loop
 inline void
 MovePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
 {
@@ -316,6 +320,7 @@ MovePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
 	Body->AabbUpdateRequired = true;
 }
 
+// TODO: Physics Integration Substep Loop
 inline void
 RotatePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
 {
@@ -326,6 +331,7 @@ RotatePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
 	Body->AabbUpdateRequired = true;
 }
 
+// TODO: Physics Integration Substep Loop
 inline void
 ApplyForce(physics_body2D* Body, real32 ElapsedTime)
 {
@@ -340,6 +346,7 @@ ApplyForce(physics_body2D* Body, real32 ElapsedTime)
     }
 }
 
+// TODO: Physics Integration Substep Loop
 inline void
 ApplyGravity(physics_body2D* Body, vec2 Gravity, real32 ForceMultiplier, real32 ElapsedTime)
 {

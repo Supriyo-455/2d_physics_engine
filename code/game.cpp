@@ -29,6 +29,7 @@ GenerateDarkRandomColors(vec4* ColorArray, int ArrayCount)
     }
 }
 
+// TODO: Possible way to optimize using SIMD, 128 iterations per 4 wide simd
 void
 UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 {

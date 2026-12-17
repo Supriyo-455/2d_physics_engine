@@ -31,6 +31,7 @@ CreateContactPair(physics_body2D* BodyA, physics_body2D* BodyB)
 	return Pair;
 }
 
+// TODO: SIMD, change AABB individual to simd
 bool32
 IntersectAABBs(AABB BodyA_AABB, AABB BodyB_AABB)
 {
@@ -49,6 +50,7 @@ IntersectAABBs(AABB BodyA_AABB, AABB BodyB_AABB)
 	return Collided;
 }
 
+// TODO: Contact Point Search for Boxes (4 Edges Simultaneously)
 void
 FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA, 
 											   vec2 LineSegB, 
@@ -84,6 +86,7 @@ FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA,
 	*MinDistance = DistanceSquared(P, *ClosestPoint);
 }
 
+// TODO: Contact Point Search for Boxes (4 Edges Simultaneously)
 void
 FindContactPointsCircleAndPolygon(vec2 CircleCenter, 
 								  real32 CircleRadius, 
@@ -133,6 +136,7 @@ FindContactPointsCircles(vec2 CenterA,
 	*ContactPoint = CenterA + Direction * RadiusA;
 }
 
+// TODO: SIMD, Contact Point Search for Boxes (4 Edges Simultaneously)
 void
 FindContactPointsBoxes(vec2* VerticesA, 
 					   int VerticesACount,
