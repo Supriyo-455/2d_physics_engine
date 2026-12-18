@@ -278,7 +278,10 @@ __attribute__((visibility("default")))
 #endif
 GAME_UPDATE_AND_RENDER(GameUpdateAndRender)
 {
-    Assert(sizeof(game_state) <= Memory->PermanentStorageSize);
+    Assert(alignof(physics_body2D) >= 16);
+	Assert(sizeof(physics_body2D) % 16 == 0);
+	
+	Assert(sizeof(game_state) <= Memory->PermanentStorageSize);
     game_state* GameState = (game_state*)Memory->PermanentStorage;
     
     InitGameState(Memory, GameState);
@@ -306,11 +309,12 @@ GAME_UPDATE_AND_RENDER(GameUpdateAndRender)
         
         if(Body->Shape == BOX)
         {
-            vec2* Verts = GetPhysicsBodyTransformedVertices(Body);
+            UpdateTransformedVerticesSIMD(Body);
             vec2 ScreenVerts[4];
             for(int v = 0; v < 4; v++)
             {
-                ScreenVerts[v] = WorldToScreen(&GameState->Camera, Verts[v]);
+                vec2 Vert = vec(Body->TransformedX[v], Body->TransformedY[v]);
+                ScreenVerts[v] = WorldToScreen(&GameState->Camera, Vert);
             }
             PushQuad(RenderCommands, ScreenVerts, GameState->BodyColors[i], OutlineColor, true);
         }

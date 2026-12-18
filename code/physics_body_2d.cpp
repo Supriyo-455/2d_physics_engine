@@ -112,12 +112,13 @@ CreateBoxPhysicsBody2D(physics_world2D* World, vec2 Position, real32 Width, real
     real32 HalfHeight = Height / 2.0f;
     
     // NOTE: Relative to (0,0)
-    Body.Vertices[0] = vec(-HalfWidth, -HalfHeight); // Top-Left
-    Body.Vertices[1] = vec(-HalfWidth,  HalfHeight); // Bottom-Left
-    Body.Vertices[2] = vec( HalfWidth,  HalfHeight); // Bottom-Right
-    Body.Vertices[3] = vec( HalfWidth, -HalfHeight); // Top-Right
+    Body.Vx[0] = -HalfWidth;  Body.Vy[0] = -HalfHeight; // Top-Left
+    Body.Vx[1] = -HalfWidth;  Body.Vy[1] =  HalfHeight; // Bottom-Left
+    Body.Vx[2] =  HalfWidth;  Body.Vy[2] =  HalfHeight; // Bottom-Right
+    Body.Vx[3] =  HalfWidth;  Body.Vy[3] = -HalfHeight; // Top-Right
     
-    ZeroSize(sizeof(Body.TransformedVertices), Body.TransformedVertices);
+    ZeroSize(sizeof(Body.TransformedX), Body.TransformedX);
+    ZeroSize(sizeof(Body.TransformedY), Body.TransformedY);
 	Body.TransformUpdateRequired = true;
     
     Body.Triangles[0] = 0;
@@ -168,29 +169,33 @@ vec2 FindPolygonCenter(vec2* Vertices, int VerticesCount)
     return vec(SumX / (real32)VerticesCount, SumY / (real32)VerticesCount);
 }
 
-// TODO: SIMD, Transform all 4 box vertices at once
-vec2*
-GetPhysicsBodyTransformedVertices(physics_body2D* Body)
+inline void
+UpdateTransformedVerticesSIMD(physics_body2D* Body)
 {
     TIMED_FUNCTION;
 	
-	if(Body->TransformUpdateRequired)
+    if(Body->TransformUpdateRequired)
     {
-        transform2D SavedTransform = CreateTransform2D(Body->Position, Body->Angle);
-        
-        for(int i = 0; 
-			i < ARRAY_COUNT(Body->Vertices); 
-			i++)
-        {
-            Body->TransformedVertices[i] = Transform(Body->Vertices[i], SavedTransform);
-        }
+        f32x4 CosV = F32x4Set1(Cos(Body->Angle));
+        f32x4 SinV = F32x4Set1(Sin(Body->Angle));
+        f32x4 PosX = F32x4Set1(Body->Position.x);
+        f32x4 PosY = F32x4Set1(Body->Position.y);
+		
+        f32x4 Vx = F32x4Load(Body->Vx);
+        f32x4 Vy = F32x4Load(Body->Vy);
+		
+        // Tx = Cos * Vx - Sin * Vy + PosX
+        // Ty = Sin * Vx + Cos * Vy + PosY
+        f32x4 Tx = F32x4Add(F32x4Sub(F32x4Mul(CosV, Vx), F32x4Mul(SinV, Vy)), PosX);
+        f32x4 Ty = F32x4Add(F32x4Add(F32x4Mul(SinV, Vx), F32x4Mul(CosV, Vy)), PosY);
+		
+        F32x4Store(Body->TransformedX, Tx);
+        F32x4Store(Body->TransformedY, Ty);
+		
         Body->TransformUpdateRequired = false;
     }
-    
-    return Body->TransformedVertices;
 }
 
-// TODO: Compute box AABB without a loop
 inline AABB
 GetAABBFromPhysicsBody(physics_body2D* Body)
 {
@@ -213,21 +218,15 @@ GetAABBFromPhysicsBody(physics_body2D* Body)
 		}
 		else if(Body->Shape == BOX)
 		{
-			vec2* PolygonVerts = GetPhysicsBodyTransformedVertices(Body);
-			int PolygonVertsCount = ARRAY_COUNT(Body->Vertices);
+			UpdateTransformedVerticesSIMD(Body);
 			
-			for(int i = 0; 
-				i < PolygonVertsCount; 
-				i++)
-			{
-				vec2 V = PolygonVerts[i];
-				
-				if(V.x < MinX) MinX = V.x;
-				if(V.x > MaxX) MaxX = V.x;
-				
-				if(V.y < MinY) MinY = V.y;
-				if(V.y > MaxY) MaxY = V.y;
-			}
+			f32x4 Tx = F32x4Load(Body->TransformedX);
+			f32x4 Ty = F32x4Load(Body->TransformedY);
+			
+			MinX = F32x4MinHorizontal(Tx);
+			MaxX = F32x4MaxHorizontal(Tx);
+			MinY = F32x4MinHorizontal(Ty);
+			MaxY = F32x4MaxHorizontal(Ty);
 		}
 		else
 		{
@@ -239,6 +238,23 @@ GetAABBFromPhysicsBody(physics_body2D* Body)
 	}
 	
 	return Body->Aabb;
+}
+
+inline void
+ProjectBoxVerticesSIMD(const physics_body2D* Body, vec2 Axis, real32* Min, real32* Max)
+{
+    TIMED_FUNCTION;
+	
+    f32x4 Tx = F32x4Load(Body->TransformedX);
+    f32x4 Ty = F32x4Load(Body->TransformedY);
+    f32x4 Ax = F32x4Set1(Axis.x);
+    f32x4 Ay = F32x4Set1(Axis.y);
+	
+    // NOTE: 4 dot products in parallel: Dots[i] = Tx[i] * Axis.x + Ty[i] * Axis.y
+    f32x4 Dots = F32x4Add(F32x4Mul(Tx, Ax), F32x4Mul(Ty, Ay));
+	
+    *Min = F32x4MinHorizontal(Dots);
+    *Max = F32x4MaxHorizontal(Dots);
 }
 
 // TODO: SIMD, SAT ProjectVertices in 4 lanes
@@ -285,7 +301,7 @@ ProjectCircle(vec2 Center, real32 Radius, vec2 Axis, real32* Min, real32* Max)
 }
 
 int
-FindClosestVertexOnPolygon(vec2 CircleCenter, vec2* PolygonVertices, int PolygonVerticesCount)
+FindClosestVertexOnPolygon(vec2 CircleCenter, const real32* PolygonVertsX, const real32* PolygonVertsY, int PolygonVerticesCount)
 {
     TIMED_FUNCTION;
 	
@@ -296,7 +312,7 @@ FindClosestVertexOnPolygon(vec2 CircleCenter, vec2* PolygonVertices, int Polygon
 		i < PolygonVerticesCount; 
 		i++)
     {
-        vec2 V = PolygonVertices[i];
+        vec2 V = vec(PolygonVertsX[i], PolygonVertsY[i]);
         real32 D = Distance(V, CircleCenter);
         
         if(D < MinDistance)

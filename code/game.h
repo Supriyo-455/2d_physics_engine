@@ -3,6 +3,7 @@
 
 #include "game_platform.h"
 #include "memory.h"
+#include "simd.h"
 #include "transform_2d.h"
 #include "physics_body_2d.h"
 #include "collision_2d.h"

@@ -30,8 +30,11 @@ physics_body2D
     real32 Height;
     
     // NOTE: For now we only supporting boxes
-    vec2 Vertices[4];
-    vec2 TransformedVertices[4];
+    alignas(16) real32 Vx[4];
+    alignas(16) real32 Vy[4];
+    alignas(16) real32 TransformedX[4];
+    alignas(16) real32 TransformedY[4];
+	
     bool32 TransformUpdateRequired;
     
     // NOTE: 2 triangles, each has 3 vertices

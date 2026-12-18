@@ -12,8 +12,8 @@
 typedef __m128 f32x4;
 
 inline f32x4 F32x4Set1(real32 V)          { return _mm_set1_ps(V); }
-inline f32x4 F32x4Load(const real32* Ptr) { return _mm_load_ps(Ptr); }   // 16-byte aligned
-inline void  F32x4Store(real32* Ptr, f32x4 V) { _mm_store_ps(Ptr, V); }  // 16-byte aligned
+inline f32x4 F32x4Load(const real32* Ptr) { return _mm_load_ps(Ptr); }   // NOTE: 16-byte aligned
+inline void  F32x4Store(real32* Ptr, f32x4 V) { _mm_store_ps(Ptr, V); }  // NOTE: 16-byte aligned
 
 inline f32x4 F32x4Add(f32x4 A, f32x4 B)   { return _mm_add_ps(A, B); }
 inline f32x4 F32x4Sub(f32x4 A, f32x4 B)   { return _mm_sub_ps(A, B); }

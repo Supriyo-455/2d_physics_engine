@@ -91,7 +91,8 @@ void
 FindContactPointsCircleAndPolygon(vec2 CircleCenter, 
 								  real32 CircleRadius, 
 								  vec2 PolygonCenter, 
-								  vec2* PolygonVertices, 
+								  const real32* PolygonVertsX, 
+								  const real32* PolygonVertsY, 
 								  int PolygonVerticesCount,
 								  vec2* ContactPoint)
 {
@@ -105,8 +106,9 @@ FindContactPointsCircleAndPolygon(vec2 CircleCenter,
 		i < PolygonVerticesCount; 
 		i++)
     {
-        vec2 A = PolygonVertices[i];
-		vec2 B = PolygonVertices[(i+1) % PolygonVerticesCount];
+        int Next = (i + 1) % PolygonVerticesCount;
+        vec2 A = vec(PolygonVertsX[i], PolygonVertsY[i]);
+		vec2 B = vec(PolygonVertsX[Next], PolygonVertsY[Next]);
 		
 		FindClosestPointAndMinDistanceFromALineSegment(A, B, CircleCenter, 
 													   &Distance, 
@@ -138,9 +140,11 @@ FindContactPointsCircles(vec2 CenterA,
 
 // TODO: SIMD, Contact Point Search for Boxes (4 Edges Simultaneously)
 void
-FindContactPointsBoxes(vec2* VerticesA, 
+FindContactPointsBoxes(const real32* VerticesAX, 
+					   const real32* VerticesAY, 
 					   int VerticesACount,
-					   vec2* VerticesB, 
+					   const real32* VerticesBX, 
+					   const real32* VerticesBY, 
 					   int VerticesBCount,
 					   vec2* Contact1,
 					   vec2* Contact2,
@@ -156,13 +160,14 @@ FindContactPointsBoxes(vec2* VerticesA,
 		i < VerticesACount;
 		i++)
 	{
-		vec2 Point = VerticesA[i];
+		vec2 Point = vec(VerticesAX[i], VerticesAY[i]);
 		for(int j = 0; 
 			j < VerticesBCount; 
 			j++)
 		{
-			vec2 A = VerticesB[j];
-			vec2 B = VerticesB[(j + 1) % VerticesBCount];
+			int Next = (j + 1) % VerticesBCount;
+			vec2 A = vec(VerticesBX[j], VerticesBY[j]);
+			vec2 B = vec(VerticesBX[Next], VerticesBY[Next]);
 			
 			FindClosestPointAndMinDistanceFromALineSegment(A, B, Point, 
 														   &Distance, 
@@ -196,13 +201,14 @@ FindContactPointsBoxes(vec2* VerticesA,
 		i < VerticesBCount; 
 		i++)
 	{
-		vec2 Point = VerticesB[i];
+		vec2 Point = vec(VerticesBX[i], VerticesBY[i]);
 		for(int j = 0; 
 			j < VerticesACount; 
 			j++)
 		{
-			vec2 A = VerticesA[j];
-			vec2 B = VerticesA[(j + 1) % VerticesACount];
+			int Next = (j + 1) % VerticesACount;
+			vec2 A = vec(VerticesAX[j], VerticesAY[j]);
+			vec2 B = vec(VerticesAX[Next], VerticesAY[Next]);
 			
 			FindClosestPointAndMinDistanceFromALineSegment(A, B, Point, 
 														   &Distance, 
@@ -253,15 +259,17 @@ FindContactPoints(physics_body2D* BodyA, physics_body2D* BodyB,
 	}
     else if(BodyA->Shape == BOX && BodyB->Shape == BOX)
     {
-		vec2* VerticesA = GetPhysicsBodyTransformedVertices(BodyA);
-		int VerticesACount = ARRAY_COUNT(BodyA->Vertices);
+		UpdateTransformedVerticesSIMD(BodyA);
+		int VerticesACount = ARRAY_COUNT(BodyA->Vx);
 		
-		vec2* VerticesB = GetPhysicsBodyTransformedVertices(BodyB);
-		int VerticesBCount = ARRAY_COUNT(BodyB->Vertices);
+		UpdateTransformedVerticesSIMD(BodyB);
+		int VerticesBCount = ARRAY_COUNT(BodyB->Vx);
 		
-		FindContactPointsBoxes(VerticesA, 
+		FindContactPointsBoxes(BodyA->TransformedX,
+							   BodyA->TransformedY,
 							   VerticesACount,
-							   VerticesB, 
+							   BodyB->TransformedX,
+							   BodyB->TransformedY,
 							   VerticesBCount,
 							   Contact1,
 							   Contact2,
@@ -274,26 +282,28 @@ FindContactPoints(physics_body2D* BodyA, physics_body2D* BodyB,
         
         if(BodyA->Shape == CIRCLE)
         {
-			vec2* PolygonVerts = GetPhysicsBodyTransformedVertices(BodyB);
-			int PolygonVertsCount = ARRAY_COUNT(BodyB->Vertices);
+			UpdateTransformedVerticesSIMD(BodyB);
+			int PolygonVertsCount = ARRAY_COUNT(BodyB->Vx);
 			
 			FindContactPointsCircleAndPolygon(BodyA->Position,
 											  BodyA->Radius, 
 											  BodyB->Position, 
-											  PolygonVerts, 
+											  BodyB->TransformedX,
+											  BodyB->TransformedY,
 											  PolygonVertsCount,
 											  Contact1);
 			*ContactPoints = 1;
 		}
         else
         {
-			vec2* PolygonVerts = GetPhysicsBodyTransformedVertices(BodyA);
-			int PolygonVertsCount = ARRAY_COUNT(BodyA->Vertices);
+			UpdateTransformedVerticesSIMD(BodyA);
+			int PolygonVertsCount = ARRAY_COUNT(BodyA->Vx);
 			
 			FindContactPointsCircleAndPolygon(BodyB->Position,
 											  BodyB->Radius, 
 											  BodyA->Position, 
-											  PolygonVerts, 
+											  BodyA->TransformedX,
+											  BodyA->TransformedY,
 											  PolygonVertsCount,
 											  Contact1);
 			*ContactPoints = 1;
@@ -335,19 +345,19 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
 	*OutNormal = vec(0.0f, 0.0f);
     *OutDepth = FLT_MAX;
     
-    vec2* VertsA = GetPhysicsBodyTransformedVertices(BodyA);
-    vec2* VertsB = GetPhysicsBodyTransformedVertices(BodyB);
+    UpdateTransformedVerticesSIMD(BodyA);
+    UpdateTransformedVerticesSIMD(BodyB);
     
-    int VertsCountA = ARRAY_COUNT(BodyA->Vertices);
-    int VertsCountB = ARRAY_COUNT(BodyB->Vertices);
+    int VertsCountA = ARRAY_COUNT(BodyA->Vx);
+    int VertsCountB = ARRAY_COUNT(BodyB->Vx);
     
     for(int i = 0; 
 		i < VertsCountA; 
 		i++)
     {
         int Next = (i + 1) % VertsCountA;
-        vec2 Va = VertsA[i];
-        vec2 Vb = VertsA[Next];
+        vec2 Va = vec(BodyA->TransformedX[i], BodyA->TransformedY[i]);
+        vec2 Vb = vec(BodyA->TransformedX[Next], BodyA->TransformedY[Next]);
         
         vec2 Edge = Vb - Va;
         // NOTE: Axis is the normal vector of Edge
@@ -358,8 +368,8 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
         Axis = vec(-Edge.y, Edge.x);
         Axis = Normalize(Axis);
         
-        ProjectVertices(VertsA, VertsCountA, Axis, &MinA, &MaxA);
-        ProjectVertices(VertsB, VertsCountB, Axis, &MinB, &MaxB);
+        ProjectBoxVerticesSIMD(BodyA, Axis, &MinA, &MaxA);
+        ProjectBoxVerticesSIMD(BodyB, Axis, &MinB, &MaxB);
         
         if(MinA >= MaxB || MinB >= MaxA)
             return false;
@@ -379,8 +389,8 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
 		i++)
     {
         int Next = (i + 1) % VertsCountB;
-        vec2 Va = VertsB[i];
-        vec2 Vb = VertsB[Next];
+        vec2 Va = vec(BodyB->TransformedX[i], BodyB->TransformedY[i]);
+        vec2 Vb = vec(BodyB->TransformedX[Next], BodyB->TransformedY[Next]);
         
         vec2 Edge = Vb - Va;
         
@@ -392,8 +402,8 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
         Axis = vec(-Edge.y, Edge.x);
         Axis = Normalize(Axis);
         
-        ProjectVertices(VertsB, VertsCountB, Axis, &MinA, &MaxA);
-        ProjectVertices(VertsA, VertsCountA, Axis, &MinB, &MaxB);
+        ProjectBoxVerticesSIMD(BodyB, Axis, &MinA, &MaxA);
+        ProjectBoxVerticesSIMD(BodyA, Axis, &MinB, &MaxB);
         
         
         if(MinA >= MaxB || MinB >= MaxA)
@@ -433,16 +443,16 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
     *OutNormal = vec(0.0f, 0.0f);
     *OutDepth = FLT_MAX;
     
-    vec2* PolygonVerts = GetPhysicsBodyTransformedVertices(Polygon);
-    int PolygonVertsCount = ARRAY_COUNT(Polygon->Vertices);
+    UpdateTransformedVerticesSIMD(Polygon);
+    int PolygonVertsCount = ARRAY_COUNT(Polygon->Vx);
     
     for(int i = 0; 
 		i < PolygonVertsCount; 
 		i++)
     {
         int Next = (i + 1) % PolygonVertsCount;
-        vec2 Va = PolygonVerts[i];
-        vec2 Vb = PolygonVerts[Next];
+        vec2 Va = vec(Polygon->TransformedX[i], Polygon->TransformedY[i]);
+        vec2 Vb = vec(Polygon->TransformedX[Next], Polygon->TransformedY[Next]);
         
         vec2 Edge = Vb - Va;
         
@@ -454,7 +464,7 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
         Axis = vec(-Edge.y, Edge.x);
         Axis = Normalize(Axis);
         
-        ProjectVertices(PolygonVerts, PolygonVertsCount, Axis, &MinA, &MaxA);
+        ProjectBoxVerticesSIMD(Polygon, Axis, &MinA, &MaxA);
         ProjectCircle(Circle->Position, Circle->Radius, Axis, &MinB, &MaxB);
         
         if(MinA >= MaxB || MinB >= MaxA)
@@ -472,9 +482,11 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
     
     {
         int ClosestPointIndex = FindClosestVertexOnPolygon(Circle->Position, 
-														   PolygonVerts,
+														   Polygon->TransformedX,
+														   Polygon->TransformedY,
 														   PolygonVertsCount);
-        vec2 ClosestPoint = PolygonVerts[ClosestPointIndex];
+        vec2 ClosestPoint = vec(Polygon->TransformedX[ClosestPointIndex],
+                                Polygon->TransformedY[ClosestPointIndex]);
         
         vec2 Axis = vec(0.0f, 0.0f);
         real32 AxisDepth = 0.0f;
@@ -483,7 +495,7 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
         Axis = ClosestPoint - Circle->Position;
         Axis = Normalize(Axis);
         
-        ProjectVertices(PolygonVerts, PolygonVertsCount, Axis, &MinA, &MaxA);
+        ProjectBoxVerticesSIMD(Polygon, Axis, &MinA, &MaxA);
         ProjectCircle(Circle->Position, Circle->Radius, Axis, &MinB, &MaxB);
         
         if(MinA >= MaxB || MinB >= MaxA)
