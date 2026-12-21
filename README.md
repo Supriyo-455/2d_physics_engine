@@ -17,13 +17,14 @@ Designed with a data-oriented, decoupled architecture inspired by *Handmade Hero
 - **Decoupled Platform Architecture**: Pure simulation logic compiles into a zero-dependency shared library (`game.dll` / `game.so`), interfacing with the platform host (`Game.exe` / `Game`) through a clean, unified C ABI contract in [`code/game_platform.h`](code/game_platform.h).
 - **Continuous 2D Rigid Body Dynamics**:
   - **Primitives**: Circles and Oriented Bounding Boxes (OBB) with exact mass and moment of inertia derivations.
-  - **Broadphase**: Axis-Aligned Bounding Box (AABB) intersection pruning.
-  - **Narrowphase**: **Separating Axis Theorem (SAT)** with contact manifold generation (single-point and edge-incident two-point manifolds).
+  - **Broadphase**: 4-wide SIMD (`f32x4`) Axis-Aligned Bounding Box (AABB) pruning over SoA bounds (`AabbMinX`, `AabbMinY`, `AabbMaxX`, `AabbMaxY`) with dirty-flag AABB caching (`GetAABBFromPhysicsBodySIMD`).
+  - **Narrowphase**: **Separating Axis Theorem (SAT)** with 4-lane SIMD box projection (`ProjectBoxVerticesSIMD`), parallel 4-vertex OBB transforms (`UpdateTransformedVerticesSIMD`), and contact manifold generation (single-point and edge-incident two-point manifolds).
   - **Impulse Resolution**: Sequential impulses accounting for restitution, linear momentum, angular inertia, and Coulomb friction.
-  - **Entity Boundary Culling**: Automatic viewport out-of-reach detection and culling for bodies escaping world bounds.
+  - **Entity Boundary Culling**: $O(1)$ swap-and-pop out-of-reach body removal (`DeleteOutofReachPhysicsBodies`) with a `1000.0f` viewport margin around `MinZoom` camera bounds.
+- **Portable SIMD Abstraction ([`code/simd.h`](code/simd.h))**: Cross-platform `f32x4` vector layer targeting **x86/x64 (SSE2)**, **ARM64 (NEON)**, and a scalar fallback—powering broadphase pruning, OBB vertex transforms, SAT projections, `vec4` ops, and `mat4x4` ops.
 - **Decoupled Render Command Queue**: Simulation outputs hardware-agnostic draw commands (`PushClear`, `PushQuad`, `PushBox`, `PushCircle`, `PushLine`, `PushText`) into a linear byte buffer consumed by the platform renderer.
 - **Dual-Domain Hardware Profiling**: Compile-time cycle profiler (`TIMED_BLOCK`, `TIMED_FUNCTION`) utilizing `__COUNTER__` and `__rdtsc()` for zero-branch, sub-nanosecond telemetry. Supports cycling between **Host/Platform Profiler** (magenta) and **Game/Physics Profiler** (yellow) without symbol collision.
-- **Automated Test Suite**: Comprehensive floating-point test harness with **604 tests across 7 modules** covering scalars, trigonometry, 2D/3D vectors, 3x3 matrices, colors, transforms, and random distributions with 100% pass verification.
+- **Automated Test Suite**: Comprehensive floating-point test harness with **604 tests across 7 modules** covering scalars, trigonometry, 2D/3D/4D vectors, 4x4 matrices, colors, transforms, and random distributions with 100% pass verification.
 
 > [!NOTE]
 > For detailed architectural diagrams, memory layouts, hot-reloading internals, and collision mathematics, see **[`TECHNICAL_DETAILS.md`](TECHNICAL_DETAILS.md)**.
@@ -119,9 +120,11 @@ stateDiagram-v2
 │   ├── game_platform.h     # Platform contract (game_memory, game_input, render queue)
 │   ├── game.h / game.cpp   # Simulation core & state management (compiles to game.dll)
 │   ├── sdl_main.cpp        # Platform host, SDL event loop, hot-reload manager (Game.exe)
-│   ├── physics_body_2d.h/cpp # Rigid bodies, inertia tensors, shapes, force integration
-│   ├── collision_2d.h/cpp  # SAT narrowphase, AABB broadphase, contact manifold generation
-│   ├── simple_math.h       # Vector2/3, Matrix3x3, trig, and coordinate transformations
+│   ├── physics_2d.h        # Physics world container, constants, and SoA AABB buffers
+│   ├── physics_body_2d.h/cpp # Rigid bodies, inertia tensors, 16-byte SoA box vertices, force integration
+│   ├── collision_2d.h/cpp  # 4-wide SIMD broadphase, SAT narrowphase, contact manifold generation
+│   ├── simd.h              # Portable 4-lane SIMD wrapper (SSE2, ARM64 NEON, scalar fallback)
+│   ├── simple_math.h       # Vector2/3/4, Matrix4x4, trig, color packing, and SIMD math ops
 │   ├── transform_2d.h/cpp  # Affine transformations and vertex orientation helpers
 │   ├── memory.h / cpp      # Linear bump memory arenas (Permanent & Transient)
 │   ├── camera.h / cpp      # Viewport pan, zoom, and world-to-screen projection
@@ -185,4 +188,5 @@ For a complete breakdown of internal systems, mathematical derivations, and arch
 - **[Render Command Queue](TECHNICAL_DETAILS.md#render-command-buffer-pipeline)** (Hardware decoupling, command structures)
 - **[Hardware Telemetry & Profiler](TECHNICAL_DETAILS.md#telemetry--performance-profiling-subsystem)** (Compile-time `__COUNTER__` indexing, cycle counting, hot-reload publishing)
 - **[Physics & Collision Engine](TECHNICAL_DETAILS.md#core-physics--simulation-subsystems)** (SAT derivation, impulse formulas, friction)
+- **[Portable SIMD & SoA Pipeline](TECHNICAL_DETAILS.md#portable-simd--soa-architecture)** (SSE2 / ARM64 NEON `f32x4` layer, SoA AABBs, bitmask broadphase)
 - **[Testing & Tooling](TECHNICAL_DETAILS.md#automated-testing-framework)** (Test modules, 4coder, RAD Debugger, Qt Creator)

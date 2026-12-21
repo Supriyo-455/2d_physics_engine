@@ -29,6 +29,11 @@ This document provides an in-depth technical analysis of the 2D Physics Engine's
   - [Collision Pipeline (Broadphase & SAT Narrowphase)](#collision-pipeline-broadphase--sat-narrowphase)
   - [Impulse Resolution & Friction](#impulse-resolution--friction)
   - [Camera & Coordinate Projection](#camera--coordinate-projection)
+- [Portable SIMD & SoA Architecture](#portable-simd--soa-architecture)
+  - [Cross-Platform `f32x4` Abstraction (`code/simd.h`)](#cross-platform-f32x4-abstraction-codesimdh)
+  - [SoA Box Vertices & Parallel Transforms](#soa-box-vertices--parallel-transforms)
+  - [4-Wide Broadphase & `MoveMask` Filtering](#4-wide-broadphase--movemask-filtering)
+  - [Alignment Strategy (`alignof` vs. Unaligned Loads)](#alignment-strategy-alignof-vs-unaligned-loads)
 - [Telemetry & Performance Profiling Subsystem](#telemetry--performance-profiling-subsystem)
   - [Compile-Time Indexing via `__COUNTER__`](#compile-time-indexing-via-__counter__)
   - [Zero-Branch Hardware Timing (`__rdtsc`)](#zero-branch-hardware-timing-__rdtsc)
@@ -160,8 +165,7 @@ Memory.IsInitialized        = false;
 *Files: [`code/memory.h`](code/memory.h), [`code/memory.cpp`](code/memory.cpp)*
 
 All persistent structures are allocated through bump allocators:
-- `PushStruct(Arena, type)`: Allocates and zeros a single structure aligned to 16-byte boundaries (`DEFAULT_ALIGNMENT`).
-- `PushArray(Arena, Count, type)`: Allocates contiguous arrays.
+- `PushStruct(Arena, type)` / `PushArray(Arena, Count, type)`: Allocates and zeros memory aligned to `MAX(DEFAULT_ALIGNMENT, alignof(type))` (at least 16 bytes on 64-bit, automatically honoring `alignas(16)` on SIMD types like `physics_body2D`).
 - `TempMemoryArenaBegin` / `TempMemoryArenaEnd`: Scoped sub-arenas that restore previous allocation watermarks for local scratch tasks.
 
 ### Visual Memory Map
@@ -173,10 +177,11 @@ Total Allocation: 320 MB (One Contiguous calloc in Game.exe Address Space)
 +-------------------+-----------------------------------------------+-----------------------------------+
 | struct game_state | WorldArena:                                   | Render Command Buffer (4 MB)      |
 | - Camera state    | - Bodies (4,096 * sizeof(physics_body2D))     | - Clear commands                  |
-| - BodyColors ptr  | - ContactPairs (100,000 * contact_pair)       | - Quad vertex buffers             |
-| - World pointer   | - CollisionManifolds (100,000 * manifold)     | - Circle packets                  |
-| - Settings/flags  | - ContactPoints (100,000 * vec2)              | - Text draw requests              |
-|                   | - Static platform definitions                 | Scratch space (60 MB)             |
+| - BodyColors ptr  | - SoA AABBs (4 * 4,096 * sizeof(real32))      | - Quad vertex buffers             |
+| - World pointer   | - ContactPairs (100,000 * contact_pair)       | - Circle packets                  |
+| - Settings/flags  | - CollisionManifolds (100,000 * manifold)     | - Text draw requests              |
+|                   | - ContactPoints (100,000 * vec2)              | Scratch space (60 MB)             |
+|                   | - Static platform definitions                 |                                   |
 +-------------------+-----------------------------------------------+-----------------------------------+
 ^                                                                   ^
 Memory.PermanentStorage                                             Memory.TransientStorage
@@ -284,29 +289,32 @@ In [`code/sdl_main.cpp`](code/sdl_main.cpp), `ExecuteRenderCommands()` iterates 
 ## Core Physics & Simulation Subsystems
 
 ### Math & Linear Algebra
-*Files: [`code/simple_math.h`](code/simple_math.h), [`code/transform_2d.h`](code/transform_2d.h), [`code/transform_2d.cpp`](code/transform_2d.cpp)*
+*Files: [`code/simple_math.h`](code/simple_math.h), [`code/simd.h`](code/simd.h), [`code/transform_2d.h`](code/transform_2d.h), [`code/transform_2d.cpp`](code/transform_2d.cpp)*
 
-- **Vectors (`vec2`, `vec3`, `vec4`)**: Anonymous union components supporting `.xyzw`, `.rgba`, and array indexing `.E[]`. Complete arithmetic operator overloads, dot product (`Dot`), perp-dot product (`Cross`), and safe normalization (`NormalizeOrZero`).
+- **Vectors (`vec2`, `vec3`, `vec4`)**: Anonymous union components supporting `.xyzw`, `.rgba`, and array indexing `.E[]`. Complete arithmetic operator overloads, dot product (`Dot`), perp-dot product (`Cross`), and safe normalization (`NormalizeOrZero`). `vec4` scaling and inner products (`Inner`) execute via `f32x4` SIMD operations (`F32x4LoadUnaligned` / `F32x4StoreUnaligned`).
 - **2D Affine Transforms (`transform2D`)**: Caches coordinate positions alongside precomputed $\cos\theta$ and $\sin\theta$ for fast trigonometric rotation and translation without redundant transcendental calls.
-- **Matrix 4x4 (`mat4x4`)**: Full row-major affine transformations, translations, rotations, perspective projections, and matrix-vector multiplication.
+- **Matrix 4x4 (`mat4x4`)**: Full row-major affine transformations, translations, rotations, perspective projections, and SIMD-accelerated matrix-vector (`mat4x4 * vec4`), matrix-scalar (`mat4x4 * real32`), and matrix-addition (`mat4x4 + mat4x4`) operators.
 - **Entropy**: Hardware-seeded random number generation using CPU intrinsic `_rdseed32_step` (`RandomUnilateral`, `RandomBilateral`).
 
 ### 2D Rigid Body Physics
 *Files: [`code/physics_body_2d.h`](code/physics_body_2d.h), [`code/physics_body_2d.cpp`](code/physics_body_2d.cpp), [`code/physics_2d.h`](code/physics_2d.h)*
 
 - **Supported Primitives**: Circles (`CIRCLE`) and Oriented Bounding Boxes (`BOX`).
-- **State Representation**: Position, linear velocity, angular orientation (radians), angular velocity, forces, and torque accumulators.
+- **SoA Box Geometry**: Boxes store local and transformed vertices in 16-byte-aligned planar arrays (`Vx[4]`, `Vy[4]`, `TransformedX[4]`, `TransformedY[4]`) rather than interleaved `vec2[4]`, enabling single-load 4-vertex rotation/translation (`UpdateTransformedVerticesSIMD`) and horizontal min/max AABB extraction (`GetAABBFromPhysicsBodySIMD`).
+- **State Representation**: Position, linear velocity, angular orientation (radians), angular velocity, forces, cached `Aabb` with `AabbUpdateRequired` dirty flag, and `TransformUpdateRequired` dirty flag.
 - **Mass & Inertia**: Automatically derives mass, moment of inertia ($I$), inverse mass ($1/M$), and inverse inertia ($1/I$) from shape dimensions and density.
-- **Material Tuning**: Configurable restitution (elasticity $e \in [0, 1]$), static friction ($\mu_s$), dynamic friction ($\mu_k$), and static immovable body flags (`IsStatic`).
+- **Material Tuning**: Configurable restitution (elasticity $e \in [0, 1]$), static friction ($\mu_s$), dynamic friction ($\mu_k$), and static immovable body flags (`IsStatic`, skipped during integration substeps).
 
 ### Collision Pipeline (Broadphase & SAT Narrowphase)
 *Files: [`code/collision_2d.h`](code/collision_2d.h), [`code/collision_2d.cpp`](code/collision_2d.cpp)*
 
-1. **Broadphase**: Fast Axis-Aligned Bounding Box (AABB) overlap testing (`IntersectAABBs`) filters out disjoint entities into candidate `contact_pair` records.
+1. **Broadphase (`CollisionResolutionBroadPhaseSIMD`)**:
+   - First syncs any dirty body AABBs (`AabbUpdateRequired == true`) in a single $O(N)$ pass into `physics_world2D`'s SoA buffers (`AabbMinX`, `AabbMinY`, `AabbMaxX`, `AabbMaxY`).
+   - Then evaluates `BodyA` against 4 `BodyB` candidates simultaneously (`j += 4`) using `F32x4CmpGt` + `F32x4And` + `F32x4MoveMask`, pushing candidate `contact_pair` records only for set mask bits (with a scalar tail loop for the remaining $0\text{--}3$ bodies).
 2. **Narrowphase (Separating Axis Theorem)**:
    - **Circle vs. Circle**: Centroid distance tests with penetration depth calculation.
-   - **Box vs. Box**: Evaluates 4 candidate normal axes (the face normals of both oriented boxes) using SAT projection intervals to determine minimum penetration depth and collision normals.
-   - **Circle vs. Box**: Clamps circle centroid to oriented box bounds to locate the nearest feature point.
+   - **Box vs. Box**: Evaluates 4 candidate normal axes (the face normals of both oriented boxes) using `ProjectBoxVerticesSIMD` to project all 4 box vertices onto each axis in parallel.
+   - **Circle vs. Box**: Evaluates box face normals via `ProjectBoxVerticesSIMD` plus the axis to the closest polygon vertex (`FindClosestVertexOnPolygon`).
 3. **Contact Manifold Generation**: Computes contact points (up to 2 points for box edge contacts) and normal vectors.
 
 ### Impulse Resolution & Friction
@@ -319,9 +327,38 @@ Collisions are resolved through sequential impulse formulation:
 ### Camera & Coordinate Projection
 *Files: [`code/camera.h`](code/camera.h), [`code/camera.cpp`](code/camera.cpp)*
 
-- World-to-screen (`WorldToScreen`) and screen-to-world (`GetRelativeWorldPosition`) projection matrices.
-- Smooth panning with right-click drag and exponential zoom centered on mouse coordinates.
-- Frustum visibility culling (`IsVisible`) and automatic out-of-bounds entity cleanup (`DeleteOutofReachPhysicsBodies`).
+- Initialized to match the full window dimensions (`WINDOW_WIDTH x WINDOW_HEIGHT`, `1300 x 1000`, centered at `(650, 500)`).
+- World-to-screen (`WorldToScreen`) and screen-to-world (`GetRelativeWorldPosition`) transformations.
+- Smooth panning with right-click drag (`PanCamera`) and exponential zoom centered on mouse coordinates (`ZoomCamera`).
+- Frustum visibility check (`IsVisible`) and $O(1)$ swap-and-pop out-of-bounds entity cleanup (`DeleteOutofReachPhysicsBodies`) with a `1000.0f` padding margin outside the `MinZoom` camera viewport (keeping `Bodies`, `AabbMinX..AabbMaxY`, and `BodyColors` synchronized).
+
+---
+
+## Portable SIMD & SoA Architecture
+
+*Files: [`code/simd.h`](code/simd.h), [`code/physics_body_2d.h`](code/physics_body_2d.h), [`code/physics_body_2d.cpp`](code/physics_body_2d.cpp), [`code/collision_2d.cpp`](code/collision_2d.cpp)*
+
+### Cross-Platform `f32x4` Abstraction (`code/simd.h`)
+Rather than tying physics code directly to x86 intrinsics, the engine defines a 4-lane 32-bit float abstraction (`f32x4`) with three compile-time backends:
+- **x86 / x64 (`ENGINE_SIMD_SSE2`)**: Maps `f32x4` to `__m128` (`<emmintrin.h>`) using native SSE2 operations (`_mm_add_ps`, `_mm_mul_ps`, `_mm_cmpgt_ps`, `_mm_movemask_ps`, shuffle-based horizontal reductions).
+- **ARM64 (`ENGINE_SIMD_NEON`)**: Maps `f32x4` to `float32x4_t` (`<arm_neon.h>`) using NEON instructions (`vaddq_f32`, `vmulq_f32`, `vcgtq_f32`, `vminvq_f32`, `vmaxvq_f32`, `vaddvq_f32`) and emulates `F32x4MoveMask` via arithmetic sign-extension + weighted horizontal sum.
+- **Fallback**: Standard C++ `union f32x4 { real32 E[4]; uint32 U[4]; };` loops for unsupported targets.
+
+### SoA Box Vertices & Parallel Transforms
+Traditional Array-of-Structs (`vec2 Vertices[4]` = `[x0, y0, x1, y1, ...]`) requires shuffling before vector math. Storing `Vx[4]` and `Vy[4]` separately lets `UpdateTransformedVerticesSIMD` load all 4 X and Y coordinates in two instructions and transform every corner of a box simultaneously:
+$$T_x = \cos\theta \cdot V_x - \sin\theta \cdot V_y + P_x, \qquad T_y = \sin\theta \cdot V_x + \cos\theta \cdot V_y + P_y$$
+The same planar `TransformedX[4]` / `TransformedY[4]` layout feeds `GetAABBFromPhysicsBodySIMD` and `ProjectBoxVerticesSIMD` with zero repacking.
+
+### 4-Wide Broadphase & `MoveMask` Filtering
+Inside `CollisionResolutionBroadPhaseSIMD`:
+1. `BodyA`'s bounds are broadcast across 4 lanes (`F32x4Set1`).
+2. `BodyB[j .. j+3]` bounds are loaded from `AabbMinX..AabbMaxY` via `F32x4LoadUnaligned`.
+3. All 4 overlap tests evaluate branchlessly into `0xFFFFFFFF` / `0x00000000` lane masks, compressed by `F32x4MoveMask` into a 4-bit integer `Mask`.
+4. When `Mask == 0` (the common non-colliding case), all 4 pairs are skipped at once; otherwise `FirstSetBitIndex(Mask)` (`_BitScanForward` / `__builtin_ctz`) and `Mask &= (Mask - 1)` iterate only over the colliding indices.
+
+### Alignment Strategy (`alignof` vs. Unaligned Loads)
+- **Aligned (`F32x4Load` / `F32x4Store`)**: Used for `physics_body2D::Vx`, `Vy`, `TransformedX`, `TransformedY` (`alignas(16)`), backed by `PushArray`'s `MAX(DEFAULT_ALIGNMENT, alignof(type))` arena alignment.
+- **Unaligned (`F32x4LoadUnaligned` / `F32x4StoreUnaligned`)**: Used in broadphase inner loops (`&MaxX[j]` where `j = i + 1` shifts by 1 each iteration) and in `vec4` / `mat4x4` math (because `render_command_header` is 4 bytes, leaving `vec4` fields inside `RenderCommands->BufferBase` 4-byte aligned rather than 16-byte aligned).
 
 ---
 
@@ -519,7 +556,8 @@ misc\test.bat    :: Windows MSVC
 The Windows build is managed via [`misc\build.bat`](misc/build.bat):
 
 1. **Compilation Flags**:
-   `-std:c++20 -nologo -Od -Gm- -GR- -EHa- -W4 -WX -Zi -FC`
+   `-std:c++20 -nologo -O2 -Gm- -GR- -EHa- -W4 -WX -Zi -FC`
+   - Optimization enabled (`-O2`) so `code/simd.h` helpers inline cleanly into direct SSE2 instructions.
    - Strict warnings-as-errors (`-W4 -WX`).
    - Exceptions and RTTI disabled (`-EHa- -GR-`) for minimal binary footprint.
    - `-FC` emits full absolute paths for direct error jumping in 4coder.
