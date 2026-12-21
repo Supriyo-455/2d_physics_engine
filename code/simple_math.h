@@ -2,6 +2,7 @@
 #define SIMPLE_MATH_H
 
 #include "defines.h"
+#include "simd.h"
 
 #define PI 3.141592653f
 
@@ -441,35 +442,27 @@ inline vec3 Lerp(vec3 A, real32 t, vec3 B)
     return (A * (1 - t)) + (B * t);
 }
 
+// TODO: SIMD vec4 Addition, Subtraction, Dot, Cross...
+// TODO: Remove vec3, vec2 support, use vec4 all of the places to utilize SIMD
+
 inline vec4 operator*(vec4 A, real32 B)
 {
     vec4 Result;
-    
-    Result.x = A.x * B;
-    Result.y = A.y * B;
-    Result.z = A.z * B;
-    Result.w = A.w * B;
-    
+    F32x4StoreUnaligned(Result.E, F32x4Mul(F32x4LoadUnaligned(A.E), F32x4Set1(B)));
     return Result;
 }
 
 inline vec4 operator/(vec4 A, real32 B)
 {
     vec4 Result;
-    B = 1 / B;
-    
-    Result.x = A.x * B;
-    Result.y = A.y * B;
-    Result.z = A.z * B;
-    Result.w = A.w * B;
-    
+    F32x4StoreUnaligned(Result.E, F32x4Mul(F32x4LoadUnaligned(A.E), F32x4Set1(1.0f / B)));
     return Result;
 }
 
 inline real32 Inner(vec4 A, vec4 B)
 {
-    real32 Result = A.x * B.x + A.y * B.y + A.z * B.z + A.w * B.w;
-    return Result;
+    f32x4 Prod = F32x4Mul(F32x4LoadUnaligned(A.E), F32x4LoadUnaligned(B.E));
+    return F32x4SumHorizontal(Prod);
 }
 
 inline real32 LengthSq(vec4 A)
@@ -532,23 +525,6 @@ inline mat4x4 transMat4x4(mat4x4 A, vec3 T)
     return A;
 }
 
-inline mat4x4 operator*(mat4x4 A, real32 B)
-{
-    mat4x4 R = {};
-    for (int r = 0; 
-		 r < 4; 
-		 r++)
-    {
-        for (int c = 0; 
-			 c < 4; 
-			 c++)
-        {
-            R.E[r][c] = B * A.E[r][c];
-        }
-    }
-    return R;
-}
-
 inline mat4x4 operator*(mat4x4 A, mat4x4 B)
 {
     mat4x4 R = {};
@@ -574,16 +550,21 @@ inline mat4x4 operator*(mat4x4 A, mat4x4 B)
 inline vec4 operator*(mat4x4 A, vec4 B)
 {
     vec4 R = {};
-    for (int r = 0; 
-		 r < 4; 
-		 r++)
+    f32x4 V = F32x4LoadUnaligned(B.E);
+    for(int r = 0; r < 4; r++)
     {
-        for (int c = 0; 
-			 c < 4; 
-			 c++)
-        {
-            R.E[r] += A.E[r][c] * B.E[c];
-        }
+        R.E[r] = F32x4SumHorizontal(F32x4Mul(F32x4LoadUnaligned(A.E[r]), V));
+    }
+    return R;
+}
+
+inline mat4x4 operator*(mat4x4 A, real32 B)
+{
+    mat4x4 R = {};
+    f32x4 Scale = F32x4Set1(B);
+    for(int r = 0; r < 4; r++)
+    {
+        F32x4StoreUnaligned(R.E[r], F32x4Mul(F32x4LoadUnaligned(A.E[r]), Scale));
     }
     return R;
 }
@@ -591,16 +572,9 @@ inline vec4 operator*(mat4x4 A, vec4 B)
 inline mat4x4 operator+(mat4x4 A, mat4x4 B)
 {
     mat4x4 R = {};
-    for (int r = 0; 
-		 r < 4; 
-		 r++)
+    for(int r = 0; r < 4; r++)
     {
-        for (int c = 0; 
-			 c < 4; 
-			 c++)
-        {
-            R.E[r][c] += A.E[r][c] + B.E[r][c];
-        }
+        F32x4StoreUnaligned(R.E[r], F32x4Add(F32x4LoadUnaligned(A.E[r]), F32x4LoadUnaligned(B.E[r])));
     }
     return R;
 }

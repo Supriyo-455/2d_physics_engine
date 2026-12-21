@@ -15,7 +15,7 @@ set source_assets=..\assets\
 :: =============================================================================
 :: -std:c++20 : Target C++20 standard
 :: -nologo    : Suppress compiler banner
-:: -Od        : Disable optimizations for fast builds and clean debugging
+:: -OLevel    : Optimization level flag (Level = d, 1, 2)
 :: -Gm-       : Disable minimal rebuild
 :: -GR-       : Disable RTTI
 :: -EHa-      : Disable C++ exceptions

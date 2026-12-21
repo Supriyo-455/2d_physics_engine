@@ -795,30 +795,151 @@ ContainsContact(vec2* Contacts, uint32 ContactsCount, vec2 Target)
 }
 
 void
-CollisionResolutionBroadPhase(physics_world2D* World)
+CollisionResolutionBroadPhaseSCALAR(physics_world2D* World)
+{
+    uint32 BodyCount = World->BodyCount;
+    if(BodyCount < 2)
+    {
+        return;
+    }
+	
+    // NOTE: 
+	// STEP 1: Compute each moved/rotated body's AABB ONCE,
+    // and store its 4 edges into flat arrays.
+    for(uint32 i = 0; i < BodyCount; i++)
+    {
+        physics_body2D* Body = &World->Bodies[i];
+        if(Body->AabbUpdateRequired)
+        {
+            AABB Box = GetAABBFromPhysicsBodySCALAR(Body);
+            World->AabbMinX[i] = Box.Min.x;
+            World->AabbMinY[i] = Box.Min.y;
+            World->AabbMaxX[i] = Box.Max.x;
+            World->AabbMaxY[i] = Box.Max.y;
+        }
+    }
+	
+    // NOTE: 
+	// STEP 2: Compare every pair (i, j) with j > i.
+    for(uint32 i = 0; i < BodyCount - 1; i++)
+    {
+        physics_body2D* BodyA = &World->Bodies[i];
+        bool32 AStatic = BodyA->IsStatic;
+		
+        real32 AMinX = World->AabbMinX[i];
+        real32 AMinY = World->AabbMinY[i];
+        real32 AMaxX = World->AabbMaxX[i];
+        real32 AMaxY = World->AabbMaxY[i];
+		
+        for(uint32 j = i + 1; j < BodyCount; j++)
+        {
+            real32 BMaxX = World->AabbMaxX[j];
+            real32 BMinX = World->AabbMinX[j];
+            real32 BMaxY = World->AabbMaxY[j];
+            real32 BMinY = World->AabbMinY[j];
+			
+            // NOTE: Overlap check (opposite of IntersectAABBs's "separated" check)
+            bool32 OverlapX = (BMaxX > AMinX) && (AMaxX > BMinX);
+            bool32 OverlapY = (BMaxY > AMinY) && (AMaxY > BMinY);
+			
+            if(OverlapX && OverlapY)
+            {
+                physics_body2D* BodyB = &World->Bodies[j];
+                if(!(AStatic && BodyB->IsStatic))
+                {
+                    World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
+                }
+            }
+        }
+    }
+}
+
+void
+CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 {
     TIMED_FUNCTION;
 	
-	for(uint32 i = 0; 
-		i < World->BodyCount-1; 
-		i++)
+	uint32 BodyCount = World->BodyCount;
+	if(BodyCount < 2)
+	{
+		return;
+	}
+	
+	// NOTE: Update dirty AABBs once per substep into SoA buffers
+	for(uint32 i = 0; i < BodyCount; i++)
+	{
+		physics_body2D* Body = &World->Bodies[i];
+		if(Body->AabbUpdateRequired)
+		{
+			AABB Box = GetAABBFromPhysicsBodySIMD(Body);
+			World->AabbMinX[i] = Box.Min.x;
+			World->AabbMinY[i] = Box.Min.y;
+			World->AabbMaxX[i] = Box.Max.x;
+			World->AabbMaxY[i] = Box.Max.y;
+		}
+	}
+	
+	real32* MinX = World->AabbMinX;
+	real32* MinY = World->AabbMinY;
+	real32* MaxX = World->AabbMaxX;
+	real32* MaxY = World->AabbMaxY;
+	
+	for(uint32 i = 0; i < BodyCount - 1; i++)
 	{
 		physics_body2D* BodyA = &World->Bodies[i];
-		AABB BodyA_AABB = GetAABBFromPhysicsBody(&World->Bodies[i]);
+		bool32 AStatic = BodyA->IsStatic;
 		
-		for(uint32 j = i + 1; 
-			j < World->BodyCount; 
-			j++)
+		real32 AMinXScalar = MinX[i];
+		real32 AMinYScalar = MinY[i];
+		real32 AMaxXScalar = MaxX[i];
+		real32 AMaxYScalar = MaxY[i];
+		
+		f32x4 AMinX = F32x4Set1(AMinXScalar);
+		f32x4 AMinY = F32x4Set1(AMinYScalar);
+		f32x4 AMaxX = F32x4Set1(AMaxXScalar);
+		f32x4 AMaxY = F32x4Set1(AMaxYScalar);
+		
+		// NOTE: Checking collisions with 4 bodies simultaneously using simd
+		uint32 j = i + 1;
+		for(; j + 3 < BodyCount; j += 4)
+		{
+			f32x4 BMaxX = F32x4LoadUnaligned(&MaxX[j]);
+			f32x4 BMinX = F32x4LoadUnaligned(&MinX[j]);
+			f32x4 BMaxY = F32x4LoadUnaligned(&MaxY[j]);
+			f32x4 BMinY = F32x4LoadUnaligned(&MinY[j]);
+			
+			// NOTE:
+			// Bodies overlap only if the following conditions are met,
+			// 1) BMaxX > AMinX && AMaxX > BMinX
+			// 2) BMaxY > AMinY && AMaxY > BMinY
+			f32x4 OverlapX = F32x4And(F32x4CmpGt(BMaxX, AMinX), F32x4CmpGt(AMaxX, BMinX));
+			f32x4 OverlapY = F32x4And(F32x4CmpGt(BMaxY, AMinY), F32x4CmpGt(AMaxY, BMinY));
+			
+			uint32 Mask = F32x4MoveMask(F32x4And(OverlapX, OverlapY));
+			
+			while(Mask)
+			{
+				uint32 Lane = FirstSetBitIndex(Mask);
+				Mask &= (Mask - 1);
+				
+				physics_body2D* BodyB = &World->Bodies[j + Lane];
+				if(!(AStatic && BodyB->IsStatic))
+				{
+					World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
+				}
+			}
+		}
+		
+		for(; j < BodyCount; j++)
 		{
 			physics_body2D* BodyB = &World->Bodies[j];
-			AABB BodyB_AABB = GetAABBFromPhysicsBody(&World->Bodies[j]);
-			
-			if(BodyA->IsStatic && BodyB->IsStatic)
+			if(AStatic && BodyB->IsStatic)
 			{
 				continue;
 			}
 			
-			if(IntersectAABBs(BodyA_AABB, BodyB_AABB))
+			if(MaxX[j] > AMinXScalar && AMaxXScalar > MinX[j] &&
+			   MaxY[j] > AMinYScalar && AMaxYScalar > MinY[j])
 			{
 				World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
 			}

@@ -14,9 +14,8 @@ window:
   split_x
   panels:
   {
-    0.5:
+    0.499999:
     {
-      selected
       text:
       {
         expression: "file:\"C:/Users/pauls/Documents/dev/2d_physics_engine/code/game.cpp\".data"
@@ -34,7 +33,7 @@ window:
         mark: 0xb5
         project: ""
       }
-      watch: selected expression: "query:breakpoints"
+      watch: expression: "query:breakpoints"
       watch: expression: "query:modules"
       watch: expression: "query:watch_pins"
       disasm:
@@ -42,15 +41,58 @@ window:
         expression: ""
         query: input: ""
       }
+      text:
+      {
+        selected
+        expression: "file:\"C:/Users/pauls/Documents/dev/2d_physics_engine/code/collision_2d.cpp\".data"
+        project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+        query: input: ""
+        cursor: 0x5b3b
+        mark: 0x5b3b
+      }
+      memory:
+      {
+        expression: ""
+        cursor: AMinXScalar
+        mark: AMinXScalar
+        zoom: 1.000000f
+      }
     }
-    0.5:
+    0.499999:
     {
-      watch: selected expression: "query:threads"
+      selected
+      watch: expression: "query:threads"
       watch:
       {
+        selected
         expression: ""
         watch: World
         watch: "World.Bodies[1]"
+        watch_expression:
+        {
+          project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+          expression: World
+        }
+        watch_expression:
+        {
+          project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+          expression: BodyA
+        }
+        watch_expression:
+        {
+          project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+          expression: BMaxX
+        }
+        watch_expression:
+        {
+          project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+          expression: Mask
+        }
+        watch_expression:
+        {
+          project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+          expression: "Mask, b"
+        }
       }
       watch: expression: "query:targets"
       watch:
@@ -198,17 +240,23 @@ keybindings:
   { log_marker m ctrl shift alt }
   { toggle_dev_menu d ctrl shift alt }
 }
-current_path: "C:/Users/pauls/Documents/dev/2d_physics_engine"
+current_path: "C:/Users/pauls/Documents/dev/2d_physics_engine/code"
 file_path_map
 debug_info:
 {
-  path: "C:/Users/pauls/Documents/dev/2d_physics_engine/build/GAME_12364.pdb"
-  timestamp: 66230532766144
+  path: "C:/Users/pauls/Documents/dev/2d_physics_engine/build/GAME_17964.pdb"
+  timestamp: 66234359182808
   project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
 }
 debug_info:
 {
-  path: "C:/Users/pauls/Documents/dev/2d_physics_engine/build/game_8604.pdb"
-  timestamp: 66230532765521
+  path: "C:/Users/pauls/Documents/dev/2d_physics_engine/build/game_23995.pdb"
+  timestamp: 66234359182248
   project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+}
+breakpoint:
+{
+  project: "C:/Users/pauls/Documents/dev/2d_physics_engine/project.rdbg"
+  source_location: "../code/collision_2d.cpp:866:1"
+  hit_count: 7
 }

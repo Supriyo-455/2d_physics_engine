@@ -19,6 +19,12 @@ physics_world2D
 	physics_body2D* Bodies;
 	uint32 BodyCount;
 	
+	// NOTE: SoA AABB buffers (16-byte aligned for 4-wide SIMD broadphase)
+	real32* AabbMinX;
+	real32* AabbMinY;
+	real32* AabbMaxX;
+	real32* AabbMaxY;
+	
 	// TODO: Store contact pairs data in physics body itself, not in world
 	contact_pair* ContactPairs;
 	uint32 ContactPairsCount;

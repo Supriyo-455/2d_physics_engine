@@ -48,6 +48,12 @@ UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 			i < World->BodyCount; 
 			i++)
 		{
+			if(World->Bodies[i].IsStatic)
+			{
+				World->Bodies[i].Force = vec(0.0f, 0.0f);
+				continue;
+			}
+			
 			ApplyGravity(&World->Bodies[i],
 						 World->Gravity, 
 						 World->ForceMultiplier, 
@@ -74,43 +80,47 @@ UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 		World->ContactPairsCount = 0;
 		World->ContactPointsCount = 0;
 		
-		CollisionResolutionBroadPhase(World);
+		CollisionResolutionBroadPhaseSIMD(World);
 		CollisionResolutionNarrowPhase(World);
 	}
 }
 
-// TODO: Pass only camera and bodies array? Or maybe entities 
 void
 DeleteOutofReachPhysicsBodies(game_state* GameState)
 {
 	TIMED_FUNCTION;
 	
-	// TODO: Only the delete the body from fixed position of the screen, not relative to camera position?
+	real32 PaddingMargin = 1000.0f;
 	real32 MaxViewWidth = WINDOW_WIDTH / GameState->Camera.MinZoom;
 	real32 MaxViewHeight = WINDOW_HEIGHT / GameState->Camera.MinZoom;
-	real32 BoundLeft = GameState->Camera.Position.x - (MaxViewWidth / 2.0f);
-	real32 BoundRight = GameState->Camera.Position.x + (MaxViewWidth / 2.0f);
-	real32 BoundTop = GameState->Camera.Position.y - (MaxViewHeight / 2.0f);
-	real32 BoundBottom = GameState->Camera.Position.y + (MaxViewHeight / 2.0f);
+	real32 BoundLeft = GameState->Camera.Position.x - (MaxViewWidth / 2.0f) - PaddingMargin;
+	real32 BoundRight = GameState->Camera.Position.x + (MaxViewWidth / 2.0f) + PaddingMargin;
+	real32 BoundTop = GameState->Camera.Position.y - (MaxViewHeight / 2.0f) - PaddingMargin;
+	real32 BoundBottom = GameState->Camera.Position.y + (MaxViewHeight / 2.0f) + PaddingMargin;
 	
 	for(uint32 i = 0; 
 		i < GameState->World->BodyCount;)
 	{
 		if(!GameState->World->Bodies[i].IsStatic)
 		{
-			AABB aabb = GetAABBFromPhysicsBody(&GameState->World->Bodies[i]);
+			AABB aabb = GetAABBFromPhysicsBodySIMD(&GameState->World->Bodies[i]);
 			if(aabb.Max.x < BoundLeft || aabb.Min.x > BoundRight || aabb.Max.y < BoundTop || aabb.Min.y > BoundBottom)
 			{
-				// TODO: Replace normal array with linkedlist for deletion
-				for(uint32 j = i; j < GameState->World->BodyCount - 1; j++)
+				// NOTE: Deleting the body at index i, by swapping it with last element,
+				// and deleting the last index from memory occupied count.
+				uint32 Last = GameState->World->BodyCount - 1;
+				if(i != Last)
 				{
-					GameState->World->Bodies[j] = GameState->World->Bodies[j+1];
-					GameState->BodyColors[j] = GameState->BodyColors[j+1];
+					GameState->World->Bodies[i]         = GameState->World->Bodies[Last];
+					GameState->World->AabbMinX[i]       = GameState->World->AabbMinX[Last];
+					GameState->World->AabbMinY[i]       = GameState->World->AabbMinY[Last];
+					GameState->World->AabbMaxX[i]       = GameState->World->AabbMaxX[Last];
+					GameState->World->AabbMaxY[i]       = GameState->World->AabbMaxY[Last];
+					GameState->BodyColors[i]            = GameState->BodyColors[Last];
 				}
 				
 				GameState->World->BodyCount -= 1;
 				GameState->BodyColorsCount -= 1;
-				
 				continue;
 			}
 		}
@@ -131,9 +141,9 @@ InitGameState(game_memory* Memory, game_state* GameState)
         
         GameState->Camera = {};
         GameState->Camera.Zoom = 1.0f;
-        GameState->Camera.Width = 1300.0f;
-        GameState->Camera.Height = 800.0f;
-        GameState->Camera.Position = vec(650.0f, 400.0f);
+        GameState->Camera.Width = (real32)WINDOW_WIDTH;
+        GameState->Camera.Height = (real32)WINDOW_HEIGHT;
+        GameState->Camera.Position = vec((real32)WINDOW_WIDTH * 0.5f, (real32)WINDOW_HEIGHT * 0.5f);
         GameState->Camera.MaxZoom = 10.0f;
         GameState->Camera.MinZoom = 1.0f;
         GameState->HighlightCollisions = false;
@@ -145,6 +155,10 @@ InitGameState(game_memory* Memory, game_state* GameState)
         GameState->World = PushStruct(&GameState->WorldArena, physics_world2D);
         GameState->World->Bodies = PushArray(&GameState->WorldArena, MAX_BODIES, physics_body2D);
         GameState->World->BodyCount = 0;
+        GameState->World->AabbMinX = PushArray(&GameState->WorldArena, MAX_BODIES, real32);
+        GameState->World->AabbMinY = PushArray(&GameState->WorldArena, MAX_BODIES, real32);
+        GameState->World->AabbMaxX = PushArray(&GameState->WorldArena, MAX_BODIES, real32);
+        GameState->World->AabbMaxY = PushArray(&GameState->WorldArena, MAX_BODIES, real32);
         GameState->World->ContactPairs = PushArray(&GameState->WorldArena, MAX_CONTACT_PAIRS, contact_pair);
         GameState->World->ContactPairsCount = 0;
         GameState->World->ContactPoints = PushArray(&GameState->WorldArena, MAX_CONTACT_POINTS, vec2);
@@ -152,7 +166,7 @@ InitGameState(game_memory* Memory, game_state* GameState)
         GameState->World->CollisionManifolds = PushArray(&GameState->WorldArena, MAX_COLLISION_MANIFOLDS, collision_manifold);
         GameState->World->CollisionManifoldsCount = 0;
         
-        // Spawn default platforms
+        // NOTE: Spawn default platforms
         real32 ScreenWidth = 1300.0f;
         real32 ScreenHeight = 800.0f;
         real32 Padding20 = 20.0f;
