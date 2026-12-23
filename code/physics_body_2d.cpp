@@ -1,8 +1,7 @@
 bool32
 IsPhysicsBodyValid(physics_world2D* World, physics_body2D* Body)
 {   
-	// TODO: Create a function to compare real values
-    if(Body->Area < World->MinBodySize)
+    if(RealLessThan(Body->Area, World->MinBodySize))
     {
         LOG_ERROR("Unable to initialize physics body with area, %0.2f; Where min-area allowed is %0.2f\n", Body->Area, World->MinBodySize);
         
@@ -10,8 +9,7 @@ IsPhysicsBodyValid(physics_world2D* World, physics_body2D* Body)
         return false;
     }
     
-	// TODO: Create a function to compare real values
-    if(Body->Area > World->MaxBodySize)
+    if(RealGreaterThan(Body->Area, World->MaxBodySize))
     {
         LOG_ERROR("Unable to initialize physics body with area, %0.2f; Where max-area allowed is %0.2f\n", Body->Area, World->MaxBodySize);
         
@@ -19,8 +17,7 @@ IsPhysicsBodyValid(physics_world2D* World, physics_body2D* Body)
         return false;
     }
 	
-    // TODO: Create a function to compare real values
-    if(Body->Density < World->MinDensity)
+    if(RealLessThan(Body->Density, World->MinDensity))
     {
         LOG_ERROR("Unable to initialize physics body with density, %0.2f; Where min-density allowed is %0.2f\n", Body->Density, World->MinDensity);
         
@@ -28,8 +25,7 @@ IsPhysicsBodyValid(physics_world2D* World, physics_body2D* Body)
         return false;
     }
     
-	// TODO: Create a function to compare real values
-    if(Body->Density > World->MaxDensity)
+    if(RealGreaterThan(Body->Density, World->MaxDensity))
     {
         LOG_ERROR("Unable to initialize physics body with density, %0.2f; Where max-density allowed is %0.2f\n", Body->Density, World->MaxDensity);
         
@@ -40,19 +36,15 @@ IsPhysicsBodyValid(physics_world2D* World, physics_body2D* Body)
     return true;
 }
 
-physics_body2D 
-CreateCirclePhysicsBody2D(physics_world2D* World, vec2 Position, real32 Radius, real32 Density, real32 Restitution = 0.0f, bool32 IsStatic = false)
+uint32
+CreateCirclePhysicsBody2D(physics_world2D* World, vec2 Position, real32 Radius, real32 Density, real32 Restitution = 0.0f, bool32 IsStatic = false, real32 Angle = 0.0f)
 {   
-    TIMED_FUNCTION;
+	Assert(World->BodyCount < PhysicsConfig::MaxBodies);
 	
 	physics_body2D Body = {};
     real32 Area = PI * Radius * Radius;
     real32 Mass = Density * Area;
     
-    Body.AngularVelocity = 0.0f;
-    Body.LinearVelocity = vec(0.0f, 0.0f);
-    Body.Position = Position;
-    Body.Angle = 0.0f;
     Body.Mass = Mass;
     Body.Density = Density;
     Body.Restitution = Clamp(Restitution, 0.0f, 1.0f);
@@ -60,42 +52,53 @@ CreateCirclePhysicsBody2D(physics_world2D* World, vec2 Position, real32 Radius, 
     Body.IsStatic = IsStatic;
     Body.Shape = CIRCLE;
     Body.Radius = Radius;
-    Body.Force = vec(0.0f, 0.0f);
-	Body.StaticFriction = 0.6f;
-	Body.DynamicFriction = 0.4f;
+	Body.StaticFriction = PhysicsConfig::DefaultStaticFriction;
+	Body.DynamicFriction = PhysicsConfig::DefaultDynamicFriction;
 	Body.Inertia = (1.0f / 2.0f) * Body.Mass * Body.Radius * Body.Radius;
     
+    real32 InvMass = 0.0f;
     if(!Body.IsStatic)
     {
-        Body.InvMass = 1.0f / Body.Mass;
+        InvMass = 1.0f / Body.Mass;
 		Body.InvIntertia = 1.0f / Body.Inertia;
     }
     else
     {
-        Body.InvMass = 0.0f;
 		Body.InvIntertia = 0.0f;
     }
     
     Assert(IsPhysicsBodyValid(World, &Body));
     
+	Body.IsCollided = false;
+	Body.IsSleeping = false;
+	Body.SleepTimer = 0.0f;
 	Body.AabbUpdateRequired = true;
 	
-    return Body;
+	uint32 Index = World->BodyCount++;
+	World->Bodies[Index] = Body;
+	World->PosX[Index] = Position.x;
+	World->PosY[Index] = Position.y;
+	World->VelX[Index] = 0.0f;
+	World->VelY[Index] = 0.0f;
+	World->ForceX[Index] = 0.0f;
+	World->ForceY[Index] = 0.0f;
+	World->InvMass[Index] = InvMass;
+	World->Angle[Index] = Angle;
+	World->AngularVelocity[Index] = 0.0f;
+	World->Awake[Index] = Body.IsStatic ? 0.0f : 1.0f;
+	
+    return Index;
 }
 
-physics_body2D 
-CreateBoxPhysicsBody2D(physics_world2D* World, vec2 Position, real32 Width, real32 Height, real32 Density, real32 Restitution = 0.0f, bool32 IsStatic = false)
+uint32
+CreateBoxPhysicsBody2D(physics_world2D* World, vec2 Position, real32 Width, real32 Height, real32 Density, real32 Restitution = 0.0f, bool32 IsStatic = false, real32 Angle = 0.0f)
 {   
-    TIMED_FUNCTION;
+	Assert(World->BodyCount < PhysicsConfig::MaxBodies);
 	
 	physics_body2D Body = {};
     real32 Area = Width * Height;
     real32 Mass = Density * Area;
     
-    Body.AngularVelocity = 0.0f;
-    Body.LinearVelocity = vec(0.0f, 0.0f);
-    Body.Position = Position;
-    Body.Angle = 0.0f;
     Body.Mass = Mass;
     Body.Density = Density;
     Body.Restitution = Clamp(Restitution, 0.0f, 1.0f);
@@ -104,9 +107,8 @@ CreateBoxPhysicsBody2D(physics_world2D* World, vec2 Position, real32 Width, real
     Body.Shape = BOX;
     Body.Width = Width;
     Body.Height = Height;
-    Body.Force = vec(0.0f, 0.0f);
-    Body.StaticFriction = 0.6f;
-	Body.DynamicFriction = 0.4f;
+    Body.StaticFriction = PhysicsConfig::DefaultStaticFriction;
+	Body.DynamicFriction = PhysicsConfig::DefaultDynamicFriction;
 	
     Body.IsCollided = false;
     
@@ -133,28 +135,42 @@ CreateBoxPhysicsBody2D(physics_world2D* World, vec2 Position, real32 Width, real
 	Body.Inertia = (1.0f / 12.0f) * Body.Mass 
 		* (Body.Width * Body.Width + Body.Height * Body.Height);
 	
+    real32 InvMass = 0.0f;
     if(!Body.IsStatic)
     {
-        Body.InvMass = 1.0f / Body.Mass;
+        InvMass = 1.0f / Body.Mass;
 		Body.InvIntertia = 1.0f / Body.Inertia;
     }
     else
     {
-        Body.InvMass = 0.0f;
 		Body.InvIntertia = 0;
     }
     
 	Assert(IsPhysicsBodyValid(World, &Body));
 	
+	Body.IsCollided = false;
+	Body.IsSleeping = false;
+	Body.SleepTimer = 0.0f;
 	Body.AabbUpdateRequired = true;
 	
-    return Body;
+	uint32 Index = World->BodyCount++;
+	World->Bodies[Index] = Body;
+	World->PosX[Index] = Position.x;
+	World->PosY[Index] = Position.y;
+	World->VelX[Index] = 0.0f;
+	World->VelY[Index] = 0.0f;
+	World->ForceX[Index] = 0.0f;
+	World->ForceY[Index] = 0.0f;
+	World->InvMass[Index] = InvMass;
+	World->Angle[Index] = Angle;
+	World->AngularVelocity[Index] = 0.0f;
+	World->Awake[Index] = Body.IsStatic ? 0.0f : 1.0f;
+	
+    return Index;
 }
 
 vec2 FindPolygonCenter(vec2* Vertices, int VerticesCount)
 {
-    TIMED_FUNCTION;
-	
 	real32 SumX = 0.0f;
     real32 SumY = 0.0f;
     
@@ -171,41 +187,15 @@ vec2 FindPolygonCenter(vec2* Vertices, int VerticesCount)
 }
 
 inline void
-UpdateTransformedVerticesSCALAR(physics_body2D* Body)
+UpdateTransformedVerticesSIMD(physics_world2D* World, uint32 BodyIndex)
 {
-    TIMED_FUNCTION;
-	
+	physics_body2D* Body = &World->Bodies[BodyIndex];
     if(Body->TransformUpdateRequired)
     {
-        real32 CosV = Cos(Body->Angle);
-        real32 SinV = Sin(Body->Angle);
-        real32 PosX = Body->Position.x;
-        real32 PosY = Body->Position.y;
-		
-        for(int i = 0; i < 4; i++)
-        {
-            real32 Vx = Body->Vx[i];
-            real32 Vy = Body->Vy[i];
-			
-            Body->TransformedX[i] = (CosV * Vx - SinV * Vy) + PosX;
-            Body->TransformedY[i] = (SinV * Vx + CosV * Vy) + PosY;
-        }
-		
-        Body->TransformUpdateRequired = false;
-    }
-}
-
-inline void
-UpdateTransformedVerticesSIMD(physics_body2D* Body)
-{
-    TIMED_FUNCTION;
-	
-    if(Body->TransformUpdateRequired)
-    {
-        f32x4 CosV = F32x4Set1(Cos(Body->Angle));
-        f32x4 SinV = F32x4Set1(Sin(Body->Angle));
-        f32x4 PosX = F32x4Set1(Body->Position.x);
-        f32x4 PosY = F32x4Set1(Body->Position.y);
+        f32x4 CosV = F32x4Set1(Cos(World->Angle[BodyIndex]));
+        f32x4 SinV = F32x4Set1(Sin(World->Angle[BodyIndex]));
+        f32x4 PosX = F32x4Set1(World->PosX[BodyIndex]);
+        f32x4 PosY = F32x4Set1(World->PosY[BodyIndex]);
 		
         f32x4 Vx = F32x4Load(Body->Vx);
         f32x4 Vy = F32x4Load(Body->Vy);
@@ -223,57 +213,9 @@ UpdateTransformedVerticesSIMD(physics_body2D* Body)
 }
 
 inline AABB
-GetAABBFromPhysicsBodySCALAR(physics_body2D* Body)
+GetAABBFromPhysicsBodySIMD(physics_world2D* World, uint32 BodyIndex)
 {
-    TIMED_FUNCTION;
-	
-    if(Body->AabbUpdateRequired)
-    {
-        real32 MinX = FLT_MAX;
-        real32 MaxX = -FLT_MAX;
-        real32 MinY = FLT_MAX;
-        real32 MaxY = -FLT_MAX;
-		
-        if(Body->Shape == CIRCLE)
-        {
-            MinX = Body->Position.x - Body->Radius;
-            MinY = Body->Position.y - Body->Radius;
-            MaxX = Body->Position.x + Body->Radius;
-            MaxY = Body->Position.y + Body->Radius;
-        }
-        else if(Body->Shape == BOX)
-        {
-            UpdateTransformedVerticesSCALAR(Body);
-			
-            for(int i = 0; i < 4; i++)
-            {
-                real32 X = Body->TransformedX[i];
-                real32 Y = Body->TransformedY[i];
-				
-                if(X < MinX) MinX = X;
-                if(X > MaxX) MaxX = X;
-                if(Y < MinY) MinY = Y;
-                if(Y > MaxY) MaxY = Y;
-            }
-        }
-        else
-        {
-            LOG_ERROR("unknown shaped physics body!");
-        }
-		
-        Body->Aabb.Min = vec(MinX, MinY);
-        Body->Aabb.Max = vec(MaxX, MaxY);
-        Body->AabbUpdateRequired = false;
-    }
-	
-    return Body->Aabb;
-}
-
-inline AABB
-GetAABBFromPhysicsBodySIMD(physics_body2D* Body)
-{
-	TIMED_FUNCTION;
-	
+	physics_body2D* Body = &World->Bodies[BodyIndex];
 	if(Body->AabbUpdateRequired)
 	{
 		real32 MinX = FLT_MAX;
@@ -283,15 +225,15 @@ GetAABBFromPhysicsBodySIMD(physics_body2D* Body)
 		
 		if(Body->Shape == CIRCLE)
 		{
-			MinX = Body->Position.x - Body->Radius;
-			MinY = Body->Position.y - Body->Radius;
+			MinX = World->PosX[BodyIndex] - Body->Radius;
+			MinY = World->PosY[BodyIndex] - Body->Radius;
 			
-			MaxX = Body->Position.x + Body->Radius;
-			MaxY = Body->Position.y + Body->Radius;
+			MaxX = World->PosX[BodyIndex] + Body->Radius;
+			MaxY = World->PosY[BodyIndex] + Body->Radius;
 		}
 		else if(Body->Shape == BOX)
 		{
-			UpdateTransformedVerticesSIMD(Body);
+			UpdateTransformedVerticesSIMD(World, BodyIndex);
 			
 			f32x4 Tx = F32x4Load(Body->TransformedX);
 			f32x4 Ty = F32x4Load(Body->TransformedY);
@@ -306,41 +248,22 @@ GetAABBFromPhysicsBodySIMD(physics_body2D* Body)
 			LOG_ERROR("unknown shaped physics body!");
 		}
 		
-		Body->Aabb.Min = vec(MinX, MinY);
-		Body->Aabb.Max = vec(MaxX, MaxY);
+		World->AabbMinX[BodyIndex] = MinX;
+		World->AabbMinY[BodyIndex] = MinY;
+		World->AabbMaxX[BodyIndex] = MaxX;
+		World->AabbMaxY[BodyIndex] = MaxY;
 		Body->AabbUpdateRequired = false;
 	}
 	
-	return Body->Aabb;
-}
-
-void
-ProjectVerticesSCALAR(vec2* Vertices, int VerticesCount, vec2 Axis, real32* Min, real32* Max)
-{
-    TIMED_FUNCTION;
-	
-	*Min = FLT_MAX;
-    *Max = -FLT_MAX;
-    
-    for(int i = 0; 
-		i < VerticesCount; 
-		i++)
-    {
-        vec2 V = Vertices[i];
-        real32 Proj = Dot(V, Axis);
-        
-        if(Proj < *Min)
-            *Min = Proj;
-        if(Proj > *Max)
-            *Max = Proj;
-    }
+	AABB Result = {};
+	Result.Min = vec(World->AabbMinX[BodyIndex], World->AabbMinY[BodyIndex]);
+	Result.Max = vec(World->AabbMaxX[BodyIndex], World->AabbMaxY[BodyIndex]);
+	return Result;
 }
 
 inline void
 ProjectBoxVerticesSIMD(const physics_body2D* Body, vec2 Axis, real32* Min, real32* Max)
 {
-    TIMED_FUNCTION;
-	
     f32x4 Tx = F32x4Load(Body->TransformedX);
     f32x4 Ty = F32x4Load(Body->TransformedY);
     f32x4 Ax = F32x4Set1(Axis.x);
@@ -356,8 +279,6 @@ ProjectBoxVerticesSIMD(const physics_body2D* Body, vec2 Axis, real32* Min, real3
 void
 ProjectCircle(vec2 Center, real32 Radius, vec2 Axis, real32* Min, real32* Max)
 {
-    TIMED_FUNCTION;
-	
 	vec2 Direction = Axis;
     vec2 DirectionAndRadius = Direction * Radius;
     
@@ -376,22 +297,36 @@ ProjectCircle(vec2 Center, real32 Radius, vec2 Axis, real32* Min, real32* Max)
 int
 FindClosestVertexOnPolygon(vec2 CircleCenter, const real32* PolygonVertsX, const real32* PolygonVertsY, int PolygonVerticesCount)
 {
-    TIMED_FUNCTION;
+	if(PolygonVerticesCount == 4)
+	{
+		f32x4 Vx = F32x4Load(PolygonVertsX);
+		f32x4 Vy = F32x4Load(PolygonVertsY);
+		f32x4 Dx = F32x4Sub(Vx, F32x4Set1(CircleCenter.x));
+		f32x4 Dy = F32x4Sub(Vy, F32x4Set1(CircleCenter.y));
+		f32x4 DistSq = F32x4Add(F32x4Mul(Dx, Dx), F32x4Mul(Dy, Dy));
+		
+		real32 MinDistSq = F32x4MinHorizontal(DistSq);
+		uint32 Mask = F32x4MoveMask(F32x4CmpEq(DistSq, F32x4Set1(MinDistSq)));
+		if(Mask)
+		{
+			return (int)FirstSetBitIndex(Mask);
+		}
+		return 0;
+	}
 	
 	int Result = -1;
-    real32 MinDistance = FLT_MAX;
+    real32 MinDistSq = FLT_MAX;
     
     for(int i = 0; 
 		i < PolygonVerticesCount; 
 		i++)
     {
         vec2 V = vec(PolygonVertsX[i], PolygonVertsY[i]);
-		// TODO: Convert this distance calculation math to simd
-        real32 D = Distance(V, CircleCenter);
+        real32 D = DistanceSquared(V, CircleCenter);
         
-        if(D < MinDistance)
+        if(D < MinDistSq)
         {
-            MinDistance = D;
+            MinDistSq = D;
             Result = i;
         }
     }
@@ -399,54 +334,171 @@ FindClosestVertexOnPolygon(vec2 CircleCenter, const real32* PolygonVertsX, const
     return Result;
 }
 
-// TODO: Physics Integration Substep Loop
 inline void
-MovePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
+WakeBody(physics_world2D* World, uint32 BodyIndex)
 {
-    TIMED_FUNCTION;
-	
-	Body->Position = Body->Position + Body->LinearVelocity * ElapsedTime;
-    Body->TransformUpdateRequired = true;
-	Body->AabbUpdateRequired = true;
-}
-
-// TODO: Physics Integration Substep Loop
-inline void
-RotatePhysicsBody(physics_body2D* Body, real32 ElapsedTime)
-{
-    TIMED_FUNCTION;
-	
-	Body->Angle = Body->Angle + Body->AngularVelocity * ElapsedTime;
-    Body->TransformUpdateRequired = true;
-	Body->AabbUpdateRequired = true;
-}
-
-// TODO: Physics Integration Substep Loop
-inline void
-ApplyForce(physics_body2D* Body, real32 ElapsedTime)
-{
-    TIMED_FUNCTION;
-	
-	if (Body->Mass > 0.0f)
-    {
-        vec2 Acceleration = Body->Force * Body->InvMass;
-        Body->LinearVelocity = Body->LinearVelocity + Acceleration * ElapsedTime;
-        Body->TransformUpdateRequired = true;
+	physics_body2D* Body = &World->Bodies[BodyIndex];
+	if(!Body->IsStatic && Body->IsSleeping)
+	{
+		Body->IsSleeping = false;
+		Body->SleepTimer = 0.0f;
+		World->Awake[BodyIndex] = 1.0f;
+		Body->TransformUpdateRequired = true;
 		Body->AabbUpdateRequired = true;
-    }
+	}
 }
 
-// TODO: Physics Integration Substep Loop
-inline void
-ApplyGravity(physics_body2D* Body, vec2 Gravity, real32 ForceMultiplier, real32 ElapsedTime)
+internal void
+WakeConnectedSleepingBodies(physics_world2D* World, uint32 SeedIndex)
 {
-    TIMED_FUNCTION;
+	uint32 Queue[256];
+	uint32 Head = 0;
+	uint32 Tail = 0;
 	
-	if (Body->Mass > 0.0f)
-    {
-        vec2 Acceleration = Gravity * Body->InvMass * ForceMultiplier;
-        Body->LinearVelocity = Body->LinearVelocity + Acceleration * ElapsedTime;
-        Body->TransformUpdateRequired = true;
-		Body->AabbUpdateRequired = true;
-    }
+	Queue[Tail++] = SeedIndex;
+	
+	while(Head < Tail)
+	{
+		uint32 Curr = Queue[Head++];
+		AABB CurrBox = GetAABBFromPhysicsBodySIMD(World, Curr);
+		real32 Pad = PhysicsConfig::WakeAabbPadding;
+		real32 MinX = CurrBox.Min.x - Pad;
+		real32 MinY = CurrBox.Min.y - Pad;
+		real32 MaxX = CurrBox.Max.x + Pad;
+		real32 MaxY = CurrBox.Max.y + Pad;
+		
+		for(uint32 i = 0; i < World->BodyCount; i++)
+		{
+			physics_body2D* Other = &World->Bodies[i];
+			if(Other->IsStatic || !Other->IsSleeping)
+			{
+				continue;
+			}
+			
+			AABB OtherBox = GetAABBFromPhysicsBodySIMD(World, i);
+			if(OtherBox.Max.x >= MinX && MaxX >= OtherBox.Min.x &&
+			   OtherBox.Max.y >= MinY && MaxY >= OtherBox.Min.y)
+			{
+				WakeBody(World, i);
+				if(Tail < ARRAY_COUNT(Queue))
+				{
+					Queue[Tail++] = i;
+				}
+			}
+		}
+	}
+}
+
+inline void
+IntegratePhysicsWorld2dSIMD(physics_world2D* World, real32 ElapsedTime)
+{
+	uint32 BodyCount = World->BodyCount;
+	
+	real32 GravStepX = World->Gravity.x * World->ForceMultiplier * ElapsedTime;
+	real32 GravStepY = World->Gravity.y * World->ForceMultiplier * ElapsedTime;
+	real32 LinearDampFactor = MAX(1.0f - PhysicsConfig::LinearDamping * ElapsedTime, 0.0f);
+	real32 AngularDampFactor = MAX(1.0f - PhysicsConfig::AngularDamping * ElapsedTime, 0.0f);
+	
+	f32x4 GravX = F32x4Set1(GravStepX);
+	f32x4 GravY = F32x4Set1(GravStepY);
+	f32x4 Dt = F32x4Set1(ElapsedTime);
+	f32x4 LinearDamp = F32x4Set1(LinearDampFactor);
+	f32x4 AngularDamp = F32x4Set1(AngularDampFactor);
+	f32x4 Zero = F32x4Set1(0.0f);
+	
+	uint32 i = 0;
+	for(; i + 3 < BodyCount; i += 4)
+	{
+		f32x4 Awake = F32x4Load(&World->Awake[i]);
+		f32x4 InvM  = F32x4Mul(F32x4Load(&World->InvMass[i]), Awake);
+		f32x4 Fx    = F32x4Load(&World->ForceX[i]);
+		f32x4 Fy    = F32x4Load(&World->ForceY[i]);
+		f32x4 Vx    = F32x4Load(&World->VelX[i]);
+		f32x4 Vy    = F32x4Load(&World->VelY[i]);
+		f32x4 Px    = F32x4Load(&World->PosX[i]);
+		f32x4 Py    = F32x4Load(&World->PosY[i]);
+		f32x4 Ang   = F32x4Load(&World->Angle[i]);
+		f32x4 AngV  = F32x4Load(&World->AngularVelocity[i]);
+		
+		// NOTE: Vel = (Vel * LinearDamp + ActiveInvMass * (Gravity * ForceMultiplier * dt + Force * dt)) * Awake
+		Vx   = F32x4Mul(F32x4Add(F32x4Mul(Vx, LinearDamp), F32x4Mul(InvM, F32x4Add(GravX, F32x4Mul(Fx, Dt)))), Awake);
+		Vy   = F32x4Mul(F32x4Add(F32x4Mul(Vy, LinearDamp), F32x4Mul(InvM, F32x4Add(GravY, F32x4Mul(Fy, Dt)))), Awake);
+		AngV = F32x4Mul(F32x4Mul(AngV, AngularDamp), Awake);
+		
+		// NOTE: Pos += Vel * dt; Angle += AngVel * dt
+		Px  = F32x4Add(Px, F32x4Mul(Vx, Dt));
+		Py  = F32x4Add(Py, F32x4Mul(Vy, Dt));
+		Ang = F32x4Add(Ang, F32x4Mul(AngV, Dt));
+		
+		F32x4Store(&World->VelX[i], Vx);
+		F32x4Store(&World->VelY[i], Vy);
+		F32x4Store(&World->AngularVelocity[i], AngV);
+		F32x4Store(&World->PosX[i], Px);
+		F32x4Store(&World->PosY[i], Py);
+		F32x4Store(&World->Angle[i], Ang);
+		F32x4Store(&World->ForceX[i], Zero);
+		F32x4Store(&World->ForceY[i], Zero);
+	}
+	
+	for(; i < BodyCount; i++)
+	{
+		if(World->Awake[i] > 0.0f && World->InvMass[i] > 0.0f)
+		{
+			real32 InvM = World->InvMass[i];
+			World->VelX[i] = World->VelX[i] * LinearDampFactor + InvM * (GravStepX + World->ForceX[i] * ElapsedTime);
+			World->VelY[i] = World->VelY[i] * LinearDampFactor + InvM * (GravStepY + World->ForceY[i] * ElapsedTime);
+			World->AngularVelocity[i] *= AngularDampFactor;
+			World->PosX[i] += World->VelX[i] * ElapsedTime;
+			World->PosY[i] += World->VelY[i] * ElapsedTime;
+			World->Angle[i] += World->AngularVelocity[i] * ElapsedTime;
+		}
+		else
+		{
+			World->VelX[i] = 0.0f;
+			World->VelY[i] = 0.0f;
+			World->AngularVelocity[i] = 0.0f;
+		}
+		World->ForceX[i] = 0.0f;
+		World->ForceY[i] = 0.0f;
+	}
+}
+
+internal void
+UpdatePhysicsWorldSleepState(physics_world2D* World, real32 Dt)
+{
+	real32 SleepLinearThreshSq = PhysicsConfig::SleepLinearThreshold * PhysicsConfig::SleepLinearThreshold;
+	for(uint32 i = 0; i < World->BodyCount; i++)
+	{
+		physics_body2D* Body = &World->Bodies[i];
+		if(Body->IsStatic || Body->IsSleeping)
+		{
+			continue;
+		}
+		
+		real32 Vx = World->VelX[i];
+		real32 Vy = World->VelY[i];
+		real32 SpeedSq = Vx * Vx + Vy * Vy;
+		real32 AbsAngVel = Abs(World->AngularVelocity[i]);
+		
+		if(Body->IsCollided &&
+		   SpeedSq <= SleepLinearThreshSq &&
+		   AbsAngVel <= PhysicsConfig::SleepAngularThreshold)
+		{
+			Body->SleepTimer += Dt;
+			if(Body->SleepTimer >= PhysicsConfig::TimeToSleep)
+			{
+				Body->IsSleeping = true;
+				World->Awake[i] = 0.0f;
+				World->VelX[i] = 0.0f;
+				World->VelY[i] = 0.0f;
+				World->AngularVelocity[i] = 0.0f;
+				World->ForceX[i] = 0.0f;
+				World->ForceY[i] = 0.0f;
+			}
+		}
+		else
+		{
+			Body->SleepTimer = 0.0f;
+		}
+	}
 }

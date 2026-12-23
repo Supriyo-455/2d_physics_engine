@@ -1,6 +1,6 @@
 collision_manifold
-CreateCollisionManifold(physics_body2D* A, 
-						physics_body2D* B, 
+CreateCollisionManifold(uint32 BodyAIndex, 
+						uint32 BodyBIndex, 
 						vec2 OutNormal, 
 						real32 OutDepth, 
 						vec2 Contact1, 
@@ -9,8 +9,8 @@ CreateCollisionManifold(physics_body2D* A,
 {
 	collision_manifold CollisionManifold = {};
 	
-	CollisionManifold.BodyA = A;
-	CollisionManifold.BodyB = B;
+	CollisionManifold.BodyAIndex = BodyAIndex;
+	CollisionManifold.BodyBIndex = BodyBIndex;
 	CollisionManifold.OutNormal = OutNormal;
 	CollisionManifold.OutDepth = OutDepth;
 	CollisionManifold.Contact1 = Contact1;
@@ -21,22 +21,19 @@ CreateCollisionManifold(physics_body2D* A,
 }
 
 contact_pair
-CreateContactPair(physics_body2D* BodyA, physics_body2D* BodyB)
+CreateContactPair(uint32 BodyAIndex, uint32 BodyBIndex)
 {
 	contact_pair Pair = {};
 	
-	Pair.BodyA = BodyA;
-	Pair.BodyB = BodyB;
+	Pair.BodyAIndex = BodyAIndex;
+	Pair.BodyBIndex = BodyBIndex;
 	
 	return Pair;
 }
 
-// TODO: SIMD, change AABB individual to simd
 bool32
 IntersectAABBs(AABB BodyA_AABB, AABB BodyB_AABB)
 {
-	TIMED_FUNCTION;
-	
 	bool32 Collided = true;
 	
 	if(BodyB_AABB.Max.x <= BodyA_AABB.Min.x || 
@@ -58,8 +55,6 @@ FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA,
 											   real32* MinDistance,
 											   vec2* ClosestPoint)
 {
-	TIMED_FUNCTION;
-	
 	vec2 AB = LineSegB - LineSegA;
 	vec2 AP = P - LineSegA;
 	
@@ -68,13 +63,11 @@ FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA,
 	
 	real32 D = Proj / DistSq;
 	
-	// TODO: Create a function to compare real values
-	if(D <= 0.0f)
+	if(RealLessThanOrEqual(D, 0.0f))
 	{
 		*ClosestPoint = LineSegA;
 	}
-	// TODO: Create a function to compare real values
-	else if(D >= 1.0f)
+	else if(RealGreaterThanOrEqual(D, 1.0f))
 	{
 		*ClosestPoint = LineSegB;
 	}
@@ -87,17 +80,36 @@ FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA,
 }
 
 // TODO: Contact Point Search for Boxes (4 Edges Simultaneously)
+internal void FindClosestPointAgainstBoxEdgesSIMD(f32x4 Ax, f32x4 Ay, f32x4 ABx, f32x4 ABy, f32x4 ABDotAB,
+                                                  real32 PointX, real32 PointY,
+                                                  real32* MinDistance, vec2* Contact1, vec2* Contact2, uint32* ContactCount);
+
 void
-FindContactPointsCircleAndPolygon(vec2 CircleCenter, 
-								  real32 CircleRadius, 
-								  vec2 PolygonCenter, 
-								  const real32* PolygonVertsX, 
-								  const real32* PolygonVertsY, 
-								  int PolygonVerticesCount,
-								  vec2* ContactPoint)
+FindContactPointsCircleAndPolygonSIMD(vec2 CircleCenter, 
+									  real32 CircleRadius, 
+									  vec2 PolygonCenter, 
+									  const real32* PolygonVertsX, 
+									  const real32* PolygonVertsY, 
+									  int PolygonVerticesCount,
+									  vec2* ContactPoint)
 {
-    TIMED_FUNCTION;
-    
+	if(PolygonVerticesCount == 4)
+	{
+		f32x4 Ax = F32x4Load(PolygonVertsX);
+		f32x4 Ay = F32x4Load(PolygonVertsY);
+		f32x4 ABx = F32x4Sub(F32x4RotateLeft1(Ax), Ax);
+		f32x4 ABy = F32x4Sub(F32x4RotateLeft1(Ay), Ay);
+		f32x4 ABDotAB = F32x4Add(F32x4Mul(ABx, ABx), F32x4Mul(ABy, ABy));
+		
+		real32 MinDistance = FLT_MAX;
+		vec2 UnusedContact2 = {};
+		uint32 UnusedCount = 0;
+		FindClosestPointAgainstBoxEdgesSIMD(Ax, Ay, ABx, ABy, ABDotAB,
+											CircleCenter.x, CircleCenter.y,
+											&MinDistance, ContactPoint, &UnusedContact2, &UnusedCount);
+		return;
+	}
+	
 	real32 MinDistance = FLT_MAX;
     real32 Distance;
 	vec2 Point = vec(0.0f, 0.0f);
@@ -114,8 +126,7 @@ FindContactPointsCircleAndPolygon(vec2 CircleCenter,
 													   &Distance, 
 													   &Point);
 		
-		// TODO: Create a function to compare real values
-		if(Distance < MinDistance)
+		if(RealLessThan(Distance, MinDistance))
 		{
 			MinDistance = Distance;
 			ContactPoint->x = Point.x;
@@ -131,120 +142,120 @@ FindContactPointsCircles(vec2 CenterA,
 						 real32 RadiusB, 
 						 vec2* ContactPoint)
 {
-	TIMED_BLOCK(ContactPointsFindingBetweenCircles);
-    
     vec2 A2B = CenterB - CenterA;
 	vec2 Direction = Normalize(A2B);
 	*ContactPoint = CenterA + Direction * RadiusA;
 }
 
-// TODO: SIMD, Contact Point Search for Boxes (4 Edges Simultaneously)
-void
-FindContactPointsBoxes(const real32* VerticesAX, 
-					   const real32* VerticesAY, 
-					   int VerticesACount,
-					   const real32* VerticesBX, 
-					   const real32* VerticesBY, 
-					   int VerticesBCount,
-					   vec2* Contact1,
-					   vec2* Contact2,
-					   uint32* ContactCount)
+internal void
+FindClosestPointAgainstBoxEdgesSIMD(f32x4 Ax, f32x4 Ay, f32x4 ABx, f32x4 ABy, f32x4 ABDotAB,
+                                    real32 PointX, real32 PointY,
+                                    real32* MinDistance, vec2* Contact1, vec2* Contact2, uint32* ContactCount)
 {
-    TIMED_FUNCTION;
+    f32x4 Px = F32x4Set1(PointX);
+    f32x4 Py = F32x4Set1(PointY);
 	
-	real32 MinDistance = FLT_MAX;
-	real32 Distance;
-	vec2 ClosestPoint = vec(0.0f, 0.0f);
+    f32x4 APx = F32x4Sub(Px, Ax);
+    f32x4 APy = F32x4Sub(Py, Ay);
+    f32x4 Proj = F32x4Add(F32x4Mul(ABx, APx), F32x4Mul(ABy, APy));
 	
-	for(int i = 0; 
-		i < VerticesACount;
-		i++)
-	{
-		vec2 Point = vec(VerticesAX[i], VerticesAY[i]);
-		for(int j = 0; 
-			j < VerticesBCount; 
-			j++)
-		{
-			int Next = (j + 1) % VerticesBCount;
-			vec2 A = vec(VerticesBX[j], VerticesBY[j]);
-			vec2 B = vec(VerticesBX[Next], VerticesBY[Next]);
-			
-			FindClosestPointAndMinDistanceFromALineSegment(A, B, Point, 
-														   &Distance, 
-														   &ClosestPoint);
-			// TODO: Create a function to compare real values
-			if(MinDistance == Distance)
-			{
-				if(!Equals(*Contact1, ClosestPoint))
-				{
-					*ContactCount = 2;
-					
-					Contact2->x = ClosestPoint.x;
-					Contact2->y = ClosestPoint.y;
-				}
-			}
-			
-			// TODO: Create a function to compare real values
-			else if(MinDistance > Distance)
-			{
-				MinDistance = Distance;
-				
-				*ContactCount = 1;
-				
-				Contact1->x = ClosestPoint.x;
-				Contact1->y = ClosestPoint.y;
-			}
-		}
-	}
+    // NOTE: Branchless clamp(Proj / ABDotAB, 0.0f, 1.0f) across all 4 edges
+    f32x4 D = F32x4Div(Proj, ABDotAB);
+    D = F32x4Max(F32x4Set1(0.0f), F32x4Min(F32x4Set1(1.0f), D));
 	
-	for(int i = 0; 
-		i < VerticesBCount; 
-		i++)
-	{
-		vec2 Point = vec(VerticesBX[i], VerticesBY[i]);
-		for(int j = 0; 
-			j < VerticesACount; 
-			j++)
-		{
-			int Next = (j + 1) % VerticesACount;
-			vec2 A = vec(VerticesAX[j], VerticesAY[j]);
-			vec2 B = vec(VerticesAX[Next], VerticesAY[Next]);
-			
-			FindClosestPointAndMinDistanceFromALineSegment(A, B, Point, 
-														   &Distance, 
-														   &ClosestPoint);
-			
-			// TODO: Create a function to compare real values
-			if(MinDistance == Distance)
-			{
-				if(!Equals(*Contact1, ClosestPoint))
-				{
-					*ContactCount = 2;
-					
-					Contact2->x = ClosestPoint.x;
-					Contact2->y = ClosestPoint.y;
-				}
-			}
-			
-			// TODO: Create a function to compare real values
-			else if(MinDistance > Distance)
-			{
-				MinDistance = Distance;
-				
-				*ContactCount = 1;
-				
-				Contact1->x = ClosestPoint.x;
-				Contact1->y = ClosestPoint.y;
-			}
-		}
-	}
+    f32x4 Cx = F32x4Add(Ax, F32x4Mul(ABx, D));
+    f32x4 Cy = F32x4Add(Ay, F32x4Mul(ABy, D));
+	
+    f32x4 Dx = F32x4Sub(Px, Cx);
+    f32x4 Dy = F32x4Sub(Py, Cy);
+    f32x4 DistSq = F32x4Add(F32x4Mul(Dx, Dx), F32x4Mul(Dy, Dy));
+	
+    real32 BestForPoint = F32x4MinHorizontal(DistSq);
+    real32 ContactDistEpsilon = 0.001f;
+    if(RealLessThanOrEqual(BestForPoint, *MinDistance, ContactDistEpsilon))
+    {
+        real32 DistArr[4], CxArr[4], CyArr[4];
+        F32x4StoreUnaligned(DistArr, DistSq);
+        F32x4StoreUnaligned(CxArr, Cx);
+        F32x4StoreUnaligned(CyArr, Cy);
+		
+        for(int e = 0; e < 4; e++)
+        {
+            vec2 Closest = { CxArr[e], CyArr[e] };
+            if(RealLessThan(DistArr[e], *MinDistance, ContactDistEpsilon))
+            {
+                *MinDistance = DistArr[e];
+                *ContactCount = 1;
+                *Contact1 = Closest;
+            }
+            else if(Equals(*MinDistance, DistArr[e], ContactDistEpsilon))
+            {
+                if(*ContactCount == 0)
+                {
+                    *MinDistance = DistArr[e];
+                    *ContactCount = 1;
+                    *Contact1 = Closest;
+                }
+                else if(!Equals(*Contact1, Closest))
+                {
+                    *ContactCount = 2;
+                    *Contact2 = Closest;
+                    if(DistArr[e] < *MinDistance)
+                    {
+                        *MinDistance = DistArr[e];
+                    }
+                }
+            }
+        }
+    }
 }
 
 void
-FindContactPoints(physics_body2D* BodyA, physics_body2D* BodyB, 
-				  vec2* Contact1, vec2* Contact2, uint32* ContactPoints)
+FindContactPointsBoxesSIMD(const real32* VerticesAX, const real32* VerticesAY, int VerticesACount,
+						   const real32* VerticesBX, const real32* VerticesBY, int VerticesBCount,
+						   vec2* Contact1, vec2* Contact2, uint32* ContactCount)
 {
-	TIMED_FUNCTION;
+    TIMED_FUNCTION;
+	
+    real32 MinDistance = FLT_MAX;
+	
+    // NOTE: Precompute Box B's 4 edges once
+    f32x4 Bx0 = F32x4Load(VerticesBX);
+    f32x4 By0 = F32x4Load(VerticesBY);
+    f32x4 ABx_B = F32x4Sub(F32x4RotateLeft1(Bx0), Bx0);
+    f32x4 ABy_B = F32x4Sub(F32x4RotateLeft1(By0), By0);
+    f32x4 ABDotAB_B = F32x4Add(F32x4Mul(ABx_B, ABx_B), F32x4Mul(ABy_B, ABy_B));
+	
+    for(int i = 0; i < VerticesACount; i++)
+    {
+        FindClosestPointAgainstBoxEdgesSIMD(Bx0, By0, ABx_B, ABy_B, ABDotAB_B,
+                                            VerticesAX[i], VerticesAY[i],
+                                            &MinDistance, Contact1, Contact2, ContactCount);
+    }
+	
+    // NOTE: Precompute Box A's 4 edges once
+    f32x4 Ax0 = F32x4Load(VerticesAX);
+    f32x4 Ay0 = F32x4Load(VerticesAY);
+    f32x4 ABx_A = F32x4Sub(F32x4RotateLeft1(Ax0), Ax0);
+    f32x4 ABy_A = F32x4Sub(F32x4RotateLeft1(Ay0), Ay0);
+    f32x4 ABDotAB_A = F32x4Add(F32x4Mul(ABx_A, ABx_A), F32x4Mul(ABy_A, ABy_A));
+	
+    for(int i = 0; i < VerticesBCount; i++)
+    {
+        FindClosestPointAgainstBoxEdgesSIMD(Ax0, Ay0, ABx_A, ABy_A, ABDotAB_A,
+                                            VerticesBX[i], VerticesBY[i],
+                                            &MinDistance, Contact1, Contact2, ContactCount);
+    }
+}
+
+void
+FindContactPointsSIMD(physics_world2D* World, uint32 BodyAIndex, uint32 BodyBIndex, 
+					  vec2* Contact1, vec2* Contact2, uint32* ContactPoints)
+{
+	physics_body2D* BodyA = &World->Bodies[BodyAIndex];
+	physics_body2D* BodyB = &World->Bodies[BodyBIndex];
+	vec2 PosA = vec(World->PosX[BodyAIndex], World->PosY[BodyAIndex]);
+	vec2 PosB = vec(World->PosX[BodyBIndex], World->PosY[BodyBIndex]);
 	
 	*Contact1 = vec(0.0f, 0.0f);
 	*Contact2 = vec(0.0f, 0.0f);
@@ -252,28 +263,28 @@ FindContactPoints(physics_body2D* BodyA, physics_body2D* BodyB,
 	
 	if(BodyA->Shape == CIRCLE && BodyB->Shape == CIRCLE)
     {
-		FindContactPointsCircles(BodyA->Position, BodyA->Radius, 
-								 BodyB->Position, BodyB->Radius, 
+		FindContactPointsCircles(PosA, BodyA->Radius, 
+								 PosB, BodyB->Radius, 
 								 Contact1);
 		*ContactPoints = 1;
 	}
     else if(BodyA->Shape == BOX && BodyB->Shape == BOX)
     {
-		UpdateTransformedVerticesSIMD(BodyA);
+		UpdateTransformedVerticesSIMD(World, BodyAIndex);
 		int VerticesACount = ARRAY_COUNT(BodyA->Vx);
 		
-		UpdateTransformedVerticesSIMD(BodyB);
+		UpdateTransformedVerticesSIMD(World, BodyBIndex);
 		int VerticesBCount = ARRAY_COUNT(BodyB->Vx);
 		
-		FindContactPointsBoxes(BodyA->TransformedX,
-							   BodyA->TransformedY,
-							   VerticesACount,
-							   BodyB->TransformedX,
-							   BodyB->TransformedY,
-							   VerticesBCount,
-							   Contact1,
-							   Contact2,
-							   ContactPoints);
+		FindContactPointsBoxesSIMD(BodyA->TransformedX,
+								   BodyA->TransformedY,
+								   VerticesACount,
+								   BodyB->TransformedX,
+								   BodyB->TransformedY,
+								   VerticesBCount,
+								   Contact1,
+								   Contact2,
+								   ContactPoints);
 	}
     else
     {
@@ -282,30 +293,30 @@ FindContactPoints(physics_body2D* BodyA, physics_body2D* BodyB,
         
         if(BodyA->Shape == CIRCLE)
         {
-			UpdateTransformedVerticesSIMD(BodyB);
+			UpdateTransformedVerticesSIMD(World, BodyBIndex);
 			int PolygonVertsCount = ARRAY_COUNT(BodyB->Vx);
 			
-			FindContactPointsCircleAndPolygon(BodyA->Position,
-											  BodyA->Radius, 
-											  BodyB->Position, 
-											  BodyB->TransformedX,
-											  BodyB->TransformedY,
-											  PolygonVertsCount,
-											  Contact1);
+			FindContactPointsCircleAndPolygonSIMD(PosA,
+												  BodyA->Radius, 
+												  PosB, 
+												  BodyB->TransformedX,
+												  BodyB->TransformedY,
+												  PolygonVertsCount,
+												  Contact1);
 			*ContactPoints = 1;
 		}
         else
         {
-			UpdateTransformedVerticesSIMD(BodyA);
+			UpdateTransformedVerticesSIMD(World, BodyAIndex);
 			int PolygonVertsCount = ARRAY_COUNT(BodyA->Vx);
 			
-			FindContactPointsCircleAndPolygon(BodyB->Position,
-											  BodyB->Radius, 
-											  BodyA->Position, 
-											  BodyA->TransformedX,
-											  BodyA->TransformedY,
-											  PolygonVertsCount,
-											  Contact1);
+			FindContactPointsCircleAndPolygonSIMD(PosB,
+												  BodyB->Radius, 
+												  PosA, 
+												  BodyA->TransformedX,
+												  BodyA->TransformedY,
+												  PolygonVertsCount,
+												  Contact1);
 			*ContactPoints = 1;
 		}
     }
@@ -316,16 +327,13 @@ IntersectCircles(vec2 CenterA, real32 RadiusA,
                  vec2 CenterB, real32 RadiusB, 
                  vec2* OutNormal, real32* OutDepth)
 {
-    TIMED_FUNCTION;
-	
 	*OutNormal = vec(0.0f, 0.0f);
     *OutDepth = 0.0f;
     
     real32 distance = Distance(CenterA, CenterB);
     real32 Radii = RadiusA + RadiusB;
     
-	// TODO: Create a function to compare real values
-    if(distance >= Radii)
+    if(RealGreaterThanOrEqual(distance, Radii))
     {
         return false;
     }
@@ -337,22 +345,29 @@ IntersectCircles(vec2 CenterA, real32 RadiusA,
 }
 
 bool32
-IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
+IntersectPolygons(physics_world2D* World, uint32 BodyAIndex, uint32 BodyBIndex,
                   vec2* OutNormal, real32* OutDepth)
 {
     TIMED_FUNCTION;
 	
+	physics_body2D* BodyA = &World->Bodies[BodyAIndex];
+	physics_body2D* BodyB = &World->Bodies[BodyBIndex];
+	
 	*OutNormal = vec(0.0f, 0.0f);
     *OutDepth = FLT_MAX;
     
-    UpdateTransformedVerticesSIMD(BodyA);
-    UpdateTransformedVerticesSIMD(BodyB);
+    UpdateTransformedVerticesSIMD(World, BodyAIndex);
+    UpdateTransformedVerticesSIMD(World, BodyBIndex);
     
-    int VertsCountA = ARRAY_COUNT(BodyA->Vx);
-    int VertsCountB = ARRAY_COUNT(BodyB->Vx);
+	int VertsCountA = ARRAY_COUNT(BodyA->Vx);
+	int VertsCountB = ARRAY_COUNT(BodyB->Vx);
+	
+	// NOTE: Opposite edges of a box are parallel, so testing i = 0, 1 covers both perpendicular axes (Cos/Sin and -Sin/Cos)
+    int AxisCountA = (BodyA->Shape == BOX) ? 2 : VertsCountA;
+	int AxisCountB = (BodyB->Shape == BOX) ? 2 : VertsCountB;
     
-    for(int i = 0; 
-		i < VertsCountA; 
+	for(int i = 0; 
+		i < AxisCountA;
 		i++)
     {
         int Next = (i + 1) % VertsCountA;
@@ -376,8 +391,7 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
         
         AxisDepth = MIN(MaxB - MinA, MaxA - MinB);
 		
-		// TODO: Create a function to compare real values
-        if(AxisDepth < *OutDepth)
+        if(RealLessThan(AxisDepth, *OutDepth))
         {
             *OutDepth = AxisDepth;
             *OutNormal = Axis;
@@ -385,7 +399,7 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
     }
     
     for(int i = 0; 
-		i < VertsCountB; 
+		i < AxisCountB; 
 		i++)
     {
         int Next = (i + 1) % VertsCountB;
@@ -411,8 +425,7 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
         
         AxisDepth = MIN(MaxB - MinA, MaxA - MinB);
 		
-		// TODO: Create a function to compare real values
-        if(AxisDepth < *OutDepth)
+        if(RealLessThan(AxisDepth, *OutDepth))
         {
             *OutDepth = AxisDepth;
             *OutNormal = Axis;
@@ -422,7 +435,8 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
     *OutDepth /= Magnitude(*OutNormal);
     *OutNormal = Normalize(*OutNormal);
     
-    vec2 Direction = BodyB->Position - BodyA->Position;
+    vec2 Direction = vec(World->PosX[BodyBIndex] - World->PosX[BodyAIndex],
+                         World->PosY[BodyBIndex] - World->PosY[BodyAIndex]);
     if(Dot(Direction, *OutNormal) < 0.0f)
     {
         *OutNormal = -(*OutNormal);
@@ -432,10 +446,15 @@ IntersectPolygons(physics_body2D* BodyA, physics_body2D* BodyB,
 }
 
 bool32
-IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon, 
+IntersectCircleAndPolygon(physics_world2D* World, uint32 CircleIndex, uint32 PolygonIndex, 
                           vec2* OutNormal, real32* OutDepth)
 {
     TIMED_FUNCTION;
+	
+	physics_body2D* Circle = &World->Bodies[CircleIndex];
+	physics_body2D* Polygon = &World->Bodies[PolygonIndex];
+	vec2 CirclePos = vec(World->PosX[CircleIndex], World->PosY[CircleIndex]);
+	vec2 PolygonPos = vec(World->PosX[PolygonIndex], World->PosY[PolygonIndex]);
 	
 	Assert(Circle->Shape == CIRCLE);
     Assert(Polygon->Shape != CIRCLE);
@@ -443,11 +462,12 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
     *OutNormal = vec(0.0f, 0.0f);
     *OutDepth = FLT_MAX;
     
-    UpdateTransformedVerticesSIMD(Polygon);
+    UpdateTransformedVerticesSIMD(World, PolygonIndex);
     int PolygonVertsCount = ARRAY_COUNT(Polygon->Vx);
-    
+    int PolygonAxisCount = (Polygon->Shape == BOX) ? 2 : PolygonVertsCount;
+	
     for(int i = 0; 
-		i < PolygonVertsCount; 
+		i < PolygonAxisCount; 
 		i++)
     {
         int Next = (i + 1) % PolygonVertsCount;
@@ -465,15 +485,14 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
         Axis = Normalize(Axis);
         
         ProjectBoxVerticesSIMD(Polygon, Axis, &MinA, &MaxA);
-        ProjectCircle(Circle->Position, Circle->Radius, Axis, &MinB, &MaxB);
+        ProjectCircle(CirclePos, Circle->Radius, Axis, &MinB, &MaxB);
         
         if(MinA >= MaxB || MinB >= MaxA)
             return false;
         
         AxisDepth = MIN(MaxB - MinA, MaxA - MinB);
 		
-		// TODO: Create a function to compare real values
-        if(AxisDepth < *OutDepth)
+        if(RealLessThan(AxisDepth, *OutDepth))
         {
             *OutDepth = AxisDepth;
             *OutNormal = Axis;
@@ -481,7 +500,7 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
     }
     
     {
-        int ClosestPointIndex = FindClosestVertexOnPolygon(Circle->Position, 
+        int ClosestPointIndex = FindClosestVertexOnPolygon(CirclePos, 
 														   Polygon->TransformedX,
 														   Polygon->TransformedY,
 														   PolygonVertsCount);
@@ -492,19 +511,18 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
         real32 AxisDepth = 0.0f;
         real32 MinA, MaxA, MinB, MaxB;
         
-        Axis = ClosestPoint - Circle->Position;
+        Axis = ClosestPoint - CirclePos;
         Axis = Normalize(Axis);
         
         ProjectBoxVerticesSIMD(Polygon, Axis, &MinA, &MaxA);
-        ProjectCircle(Circle->Position, Circle->Radius, Axis, &MinB, &MaxB);
+        ProjectCircle(CirclePos, Circle->Radius, Axis, &MinB, &MaxB);
         
         if(MinA >= MaxB || MinB >= MaxA)
             return false;
         
         AxisDepth = MIN(MaxB - MinA, MaxA - MinB);
 		
-		// TODO: Create a function to compare real values
-        if(AxisDepth < *OutDepth)
+        if(RealLessThan(AxisDepth, *OutDepth))
         {
             *OutDepth = AxisDepth;
             *OutNormal = Axis;
@@ -514,7 +532,7 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
     *OutDepth /= Magnitude(*OutNormal);
     *OutNormal = Normalize(*OutNormal);
     
-    vec2 Direction = Polygon->Position - Circle->Position;
+    vec2 Direction = PolygonPos - CirclePos;
     if(Dot(Direction, *OutNormal) < 0.0f)
     {
         *OutNormal = -(*OutNormal);
@@ -524,21 +542,21 @@ IntersectCircleAndPolygon(physics_body2D* Circle, physics_body2D* Polygon,
 }
 
 bool32
-CheckCollision2D(physics_body2D* A, physics_body2D* B, vec2* OutNormal, real32* OutDepth)
+CheckCollision2D(physics_world2D* World, uint32 BodyAIndex, uint32 BodyBIndex, vec2* OutNormal, real32* OutDepth)
 {
-    TIMED_FUNCTION;
-	
+	physics_body2D* A = &World->Bodies[BodyAIndex];
+	physics_body2D* B = &World->Bodies[BodyBIndex];
 	bool32 Result = false;
     
     if(A->Shape == CIRCLE && B->Shape == CIRCLE)
     {
-        Result = IntersectCircles(A->Position, A->Radius, 
-                                  B->Position, B->Radius, 
+        Result = IntersectCircles(vec(World->PosX[BodyAIndex], World->PosY[BodyAIndex]), A->Radius, 
+                                  vec(World->PosX[BodyBIndex], World->PosY[BodyBIndex]), B->Radius, 
                                   OutNormal, OutDepth);
     }
     else if(A->Shape == BOX && B->Shape == BOX)
     {
-        Result = IntersectPolygons(A, B,
+        Result = IntersectPolygons(World, BodyAIndex, BodyBIndex,
                                    OutNormal, OutDepth);
     }
     else
@@ -548,12 +566,12 @@ CheckCollision2D(physics_body2D* A, physics_body2D* B, vec2* OutNormal, real32* 
         
         if(A->Shape == CIRCLE)
         {
-            Result = IntersectCircleAndPolygon(A, B,
+            Result = IntersectCircleAndPolygon(World, BodyAIndex, BodyBIndex,
                                                OutNormal, OutDepth);
         }
         else
         {
-            Result = IntersectCircleAndPolygon(B, A,
+            Result = IntersectCircleAndPolygon(World, BodyBIndex, BodyAIndex,
                                                OutNormal, OutDepth);
             *OutNormal = -(*OutNormal);
         }
@@ -563,12 +581,23 @@ CheckCollision2D(physics_body2D* A, physics_body2D* B, vec2* OutNormal, real32* 
 }
 
 void
-ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
+ResolveCollisionWithRotation(physics_world2D* World, collision_manifold* CollisionManifold)
 {
 	TIMED_FUNCTION;
 	
-	physics_body2D* A = CollisionManifold->BodyA;
-	physics_body2D* B = CollisionManifold->BodyB;
+	uint32 IndexA = CollisionManifold->BodyAIndex;
+	uint32 IndexB = CollisionManifold->BodyBIndex;
+	physics_body2D* A = &World->Bodies[IndexA];
+	physics_body2D* B = &World->Bodies[IndexB];
+	
+	vec2 PosA = vec(World->PosX[IndexA], World->PosY[IndexA]);
+	vec2 PosB = vec(World->PosX[IndexB], World->PosY[IndexB]);
+	vec2 VelA = vec(World->VelX[IndexA], World->VelY[IndexA]);
+	vec2 VelB = vec(World->VelX[IndexB], World->VelY[IndexB]);
+	real32 InvMassA = World->InvMass[IndexA];
+	real32 InvMassB = World->InvMass[IndexB];
+	real32 AngVelA = World->AngularVelocity[IndexA];
+	real32 AngVelB = World->AngularVelocity[IndexB];
 	
 	vec2 OutNormal = CollisionManifold->OutNormal;
 	real32 OutDepth = CollisionManifold->OutDepth;
@@ -593,8 +622,8 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		i < ContactCount;
 		i++)
 	{
-		RaArray[i] = Contacts[i] - A->Position;
-		RbArray[i]= Contacts[i] - B->Position;
+		RaArray[i] = Contacts[i] - PosA;
+		RbArray[i] = Contacts[i] - PosB;
 		
 		vec2 Ra = RaArray[i];
 		vec2 Rb = RbArray[i];
@@ -602,16 +631,15 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		vec2 RaPerpendicular = vec(-Ra.y, Ra.x);
 		vec2 RbPerpendicular = vec(-Rb.y, Rb.x);
 		
-		vec2 AngularLinearVelocityA = RaPerpendicular * A->AngularVelocity;
-		vec2 AngularLinearVelocityB = RbPerpendicular * B->AngularVelocity;
+		vec2 AngularLinearVelocityA = RaPerpendicular * AngVelA;
+		vec2 AngularLinearVelocityB = RbPerpendicular * AngVelB;
 		
-		vec2 RelativeVelocity = (B->LinearVelocity + AngularLinearVelocityB) -
-		(A->LinearVelocity + AngularLinearVelocityA);
+		vec2 RelativeVelocity = (VelB + AngularLinearVelocityB) -
+		(VelA + AngularLinearVelocityA);
 		
 		real32 ContactVelocityMag = Dot(RelativeVelocity, OutNormal);
 		
-		// TODO: Create a function to compare real values
-		if(ContactVelocityMag > 0.0f)
+		if(RealGreaterThanOrEqual(ContactVelocityMag, 0.0f))
 		{
 			continue;
 		}
@@ -619,15 +647,14 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		real32 RaPerpendularDotNormal = Dot(RaPerpendicular, OutNormal);
 		real32 RbPerpendularDotNormal = Dot(RbPerpendicular, OutNormal);
 		
-		real32 Denom = A->InvMass + B->InvMass + 
+		real32 Denom = InvMassA + InvMassB + 
 		(RaPerpendularDotNormal * RaPerpendularDotNormal) * A->InvIntertia +
 		(RbPerpendularDotNormal * RbPerpendularDotNormal) * B->InvIntertia;
 		
 		real32 CurrentRestitution = e;
 		
 		// NOTE: Threshold for resting contacts
-		// TODO: Create a function to compare real values
-		if(Abs(ContactVelocityMag) < 200.0f)
+		if(RealLessThan(Abs(ContactVelocityMag), PhysicsConfig::RestingContactVelocityThreshold))
 		{
 			CurrentRestitution = 0.0f;
 		}
@@ -647,11 +674,11 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		vec2 Ra = RaArray[i];
 		vec2 Rb = RbArray[i];
 		
-		A->LinearVelocity = A->LinearVelocity - Impulses[i] * A->InvMass;
-		B->LinearVelocity = B->LinearVelocity + Impulses[i] * B->InvMass;
+		VelA = VelA - Impulses[i] * InvMassA;
+		VelB = VelB + Impulses[i] * InvMassB;
 		
-		A->AngularVelocity = A->AngularVelocity - Cross(Ra, Impulses[i]) * A->InvIntertia;
-		B->AngularVelocity = B->AngularVelocity + Cross(Rb, Impulses[i]) * B->InvIntertia;
+		AngVelA = AngVelA - Cross(Ra, Impulses[i]) * A->InvIntertia;
+		AngVelB = AngVelB + Cross(Rb, Impulses[i]) * B->InvIntertia;
 	}
 	
 	// NOTE: Clearing Impulse array before friction calculation
@@ -666,8 +693,8 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		i < ContactCount;
 		i++)
 	{
-		RaArray[i] = Contacts[i] - A->Position;
-		RbArray[i]= Contacts[i] - B->Position;
+		RaArray[i] = Contacts[i] - PosA;
+		RbArray[i] = Contacts[i] - PosB;
 		
 		vec2 Ra = RaArray[i];
 		vec2 Rb = RbArray[i];
@@ -675,11 +702,11 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		vec2 RaPerpendicular = vec(-Ra.y, Ra.x);
 		vec2 RbPerpendicular = vec(-Rb.y, Rb.x);
 		
-		vec2 AngularLinearVelocityA = RaPerpendicular * A->AngularVelocity;
-		vec2 AngularLinearVelocityB = RbPerpendicular * B->AngularVelocity;
+		vec2 AngularLinearVelocityA = RaPerpendicular * AngVelA;
+		vec2 AngularLinearVelocityB = RbPerpendicular * AngVelB;
 		
-		vec2 RelativeVelocity = (B->LinearVelocity + AngularLinearVelocityB) -
-		(A->LinearVelocity + AngularLinearVelocityA);
+		vec2 RelativeVelocity = (VelB + AngularLinearVelocityB) -
+		(VelA + AngularLinearVelocityA);
 		
 		vec2 Tangent = RelativeVelocity - Dot(RelativeVelocity, OutNormal) * OutNormal;
 		if(Equals(Tangent, vec(0.0f, 0.0f)))
@@ -694,7 +721,7 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		real32 RaPerpendularDotTangent = Dot(RaPerpendicular, Tangent);
 		real32 RbPerpendularDotTangent = Dot(RbPerpendicular, Tangent);
 		
-		real32 Denom = A->InvMass + B->InvMass + 
+		real32 Denom = InvMassA + InvMassB + 
 		(RaPerpendularDotTangent * RaPerpendularDotTangent) * A->InvIntertia +
 		(RbPerpendularDotTangent * RbPerpendularDotTangent) * B->InvIntertia;
 		
@@ -704,13 +731,14 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		
 		vec2 FrictionImpulse;
 		
+		real32 Sign = (jt >= 0.0f) ? 1.0f : -1.0f;
 		if(Abs(jt) <= Jvalues[i] * StaticFriction)
 		{
 			FrictionImpulse = jt * Tangent;
 		}
 		else
 		{
-			FrictionImpulse = -Jvalues[i] * Tangent * DynamicFriction;
+			FrictionImpulse = Sign * Jvalues[i] * Tangent * DynamicFriction;
 		}
 		
 		Impulses[i] = FrictionImpulse;
@@ -723,12 +751,19 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 		vec2 Ra = RaArray[i];
 		vec2 Rb = RbArray[i];
 		
-		A->LinearVelocity = A->LinearVelocity - Impulses[i] * A->InvMass;
-		B->LinearVelocity = B->LinearVelocity + Impulses[i] * B->InvMass;
+		VelA = VelA - Impulses[i] * InvMassA;
+		VelB = VelB + Impulses[i] * InvMassB;
 		
-		A->AngularVelocity = A->AngularVelocity - Cross(Ra, Impulses[i]) * A->InvIntertia;
-		B->AngularVelocity = B->AngularVelocity + Cross(Rb, Impulses[i]) * B->InvIntertia;
+		AngVelA = AngVelA - Cross(Ra, Impulses[i]) * A->InvIntertia;
+		AngVelB = AngVelB + Cross(Rb, Impulses[i]) * B->InvIntertia;
 	}
+	
+	World->VelX[IndexA] = VelA.x;
+	World->VelY[IndexA] = VelA.y;
+	World->VelX[IndexB] = VelB.x;
+	World->VelY[IndexB] = VelB.y;
+	World->AngularVelocity[IndexA] = AngVelA;
+	World->AngularVelocity[IndexB] = AngVelB;
 	
 	A->TransformUpdateRequired = true;
 	A->AabbUpdateRequired = true;
@@ -738,37 +773,45 @@ ResolveCollisionWithRotation(collision_manifold* CollisionManifold)
 }
 
 void
-ResolveCollisionWithOutRotation(collision_manifold* CollisionManifold)
+ResolveCollisionWithOutRotation(physics_world2D* World, collision_manifold* CollisionManifold)
 {
-	TIMED_FUNCTION;
-	
-	physics_body2D* A = CollisionManifold->BodyA;
-	physics_body2D* B = CollisionManifold->BodyB;
+	uint32 IndexA = CollisionManifold->BodyAIndex;
+	uint32 IndexB = CollisionManifold->BodyBIndex;
+	physics_body2D* A = &World->Bodies[IndexA];
+	physics_body2D* B = &World->Bodies[IndexB];
 	vec2 OutNormal = CollisionManifold->OutNormal;
 	
-    vec2 RelativeVelocity = B->LinearVelocity - A->LinearVelocity;
+    vec2 VelA = vec(World->VelX[IndexA], World->VelY[IndexA]);
+    vec2 VelB = vec(World->VelX[IndexB], World->VelY[IndexB]);
+    real32 InvMassA = World->InvMass[IndexA];
+    real32 InvMassB = World->InvMass[IndexB];
+    vec2 RelativeVelocity = VelB - VelA;
     real32 e = MIN(A->Restitution, B->Restitution);
     
     // NOTE: If objects are already separating, do not apply impulse
     real32 VelAlongNormal = Dot(RelativeVelocity, OutNormal);
-	// TODO: Create a function to compare real values
-    if (VelAlongNormal > 0.0f)
+    if(RealGreaterThanOrEqual(VelAlongNormal, 0.0f))
         return;
     
     real32 CurrentRestitution = e;
 	// NOTE: Threshold for resting contacts
-    if(Abs(VelAlongNormal) < 200.0f)
+    if(RealLessThan(Abs(VelAlongNormal), PhysicsConfig::RestingContactVelocityThreshold))
     {
         CurrentRestitution = 0.0f;
     }
     
     real32 j = -(1.0f + CurrentRestitution) * VelAlongNormal;
-    j /= A->InvMass + B->InvMass;
+    j /= InvMassA + InvMassB;
     
-    // Multiply OutNormal by scalar impulse/mass instead of dividing by a vector
+    // NOTE: Multiply OutNormal by scalar impulse/mass instead of dividing by a vector
     vec2 Impulse = OutNormal * j;
-    A->LinearVelocity = A->LinearVelocity - Impulse * A->InvMass;
-    B->LinearVelocity = B->LinearVelocity + Impulse * B->InvMass;
+    VelA = VelA - Impulse * InvMassA;
+    VelB = VelB + Impulse * InvMassB;
+    
+    World->VelX[IndexA] = VelA.x;
+    World->VelY[IndexA] = VelA.y;
+    World->VelX[IndexB] = VelB.x;
+    World->VelY[IndexB] = VelB.y;
 	
 	A->TransformUpdateRequired = true;
 	A->AabbUpdateRequired = true;
@@ -795,66 +838,6 @@ ContainsContact(vec2* Contacts, uint32 ContactsCount, vec2 Target)
 }
 
 void
-CollisionResolutionBroadPhaseSCALAR(physics_world2D* World)
-{
-    uint32 BodyCount = World->BodyCount;
-    if(BodyCount < 2)
-    {
-        return;
-    }
-	
-    // NOTE: 
-	// STEP 1: Compute each moved/rotated body's AABB ONCE,
-    // and store its 4 edges into flat arrays.
-    for(uint32 i = 0; i < BodyCount; i++)
-    {
-        physics_body2D* Body = &World->Bodies[i];
-        if(Body->AabbUpdateRequired)
-        {
-            AABB Box = GetAABBFromPhysicsBodySCALAR(Body);
-            World->AabbMinX[i] = Box.Min.x;
-            World->AabbMinY[i] = Box.Min.y;
-            World->AabbMaxX[i] = Box.Max.x;
-            World->AabbMaxY[i] = Box.Max.y;
-        }
-    }
-	
-    // NOTE: 
-	// STEP 2: Compare every pair (i, j) with j > i.
-    for(uint32 i = 0; i < BodyCount - 1; i++)
-    {
-        physics_body2D* BodyA = &World->Bodies[i];
-        bool32 AStatic = BodyA->IsStatic;
-		
-        real32 AMinX = World->AabbMinX[i];
-        real32 AMinY = World->AabbMinY[i];
-        real32 AMaxX = World->AabbMaxX[i];
-        real32 AMaxY = World->AabbMaxY[i];
-		
-        for(uint32 j = i + 1; j < BodyCount; j++)
-        {
-            real32 BMaxX = World->AabbMaxX[j];
-            real32 BMinX = World->AabbMinX[j];
-            real32 BMaxY = World->AabbMaxY[j];
-            real32 BMinY = World->AabbMinY[j];
-			
-            // NOTE: Overlap check (opposite of IntersectAABBs's "separated" check)
-            bool32 OverlapX = (BMaxX > AMinX) && (AMaxX > BMinX);
-            bool32 OverlapY = (BMaxY > AMinY) && (AMaxY > BMinY);
-			
-            if(OverlapX && OverlapY)
-            {
-                physics_body2D* BodyB = &World->Bodies[j];
-                if(!(AStatic && BodyB->IsStatic))
-                {
-                    World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
-                }
-            }
-        }
-    }
-}
-
-void
 CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 {
     TIMED_FUNCTION;
@@ -868,14 +851,9 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 	// NOTE: Update dirty AABBs once per substep into SoA buffers
 	for(uint32 i = 0; i < BodyCount; i++)
 	{
-		physics_body2D* Body = &World->Bodies[i];
-		if(Body->AabbUpdateRequired)
+		if(World->Bodies[i].AabbUpdateRequired)
 		{
-			AABB Box = GetAABBFromPhysicsBodySIMD(Body);
-			World->AabbMinX[i] = Box.Min.x;
-			World->AabbMinY[i] = Box.Min.y;
-			World->AabbMaxX[i] = Box.Max.x;
-			World->AabbMaxY[i] = Box.Max.y;
+			GetAABBFromPhysicsBodySIMD(World, i);
 		}
 	}
 	
@@ -887,7 +865,7 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 	for(uint32 i = 0; i < BodyCount - 1; i++)
 	{
 		physics_body2D* BodyA = &World->Bodies[i];
-		bool32 AStatic = BodyA->IsStatic;
+		bool32 AInactive = BodyA->IsStatic || BodyA->IsSleeping;
 		
 		real32 AMinXScalar = MinX[i];
 		real32 AMinYScalar = MinY[i];
@@ -922,10 +900,11 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 				uint32 Lane = FirstSetBitIndex(Mask);
 				Mask &= (Mask - 1);
 				
-				physics_body2D* BodyB = &World->Bodies[j + Lane];
-				if(!(AStatic && BodyB->IsStatic))
+				uint32 BodyBIndex = j + Lane;
+				physics_body2D* BodyB = &World->Bodies[BodyBIndex];
+				if(!(AInactive && (BodyB->IsStatic || BodyB->IsSleeping)))
 				{
-					World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
+					World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(i, BodyBIndex);
 				}
 			}
 		}
@@ -933,7 +912,7 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 		for(; j < BodyCount; j++)
 		{
 			physics_body2D* BodyB = &World->Bodies[j];
-			if(AStatic && BodyB->IsStatic)
+			if(AInactive && (BodyB->IsStatic || BodyB->IsSleeping))
 			{
 				continue;
 			}
@@ -941,14 +920,14 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 			if(MaxX[j] > AMinXScalar && AMaxXScalar > MinX[j] &&
 			   MaxY[j] > AMinYScalar && AMaxYScalar > MinY[j])
 			{
-				World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(BodyA, BodyB);
+				World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(i, j);
 			}
 		}
 	}
 }
 
 void
-CollisionResolutionNarrowPhase(physics_world2D* World)
+CollisionResolutionNarrowPhase(physics_world2D* World, int SolverIterations = 1)
 {
 	TIMED_FUNCTION;
 	
@@ -963,34 +942,69 @@ CollisionResolutionNarrowPhase(physics_world2D* World)
 		vec2 Contact2 = vec(0.0f, 0.0f);
 		uint32 ContactPoints = 0;
 		
-		physics_body2D* BodyA = World->ContactPairs[i].BodyA;
-		physics_body2D* BodyB = World->ContactPairs[i].BodyB;
+		uint32 BodyAIndex = World->ContactPairs[i].BodyAIndex;
+		uint32 BodyBIndex = World->ContactPairs[i].BodyBIndex;
+		physics_body2D* BodyA = &World->Bodies[BodyAIndex];
+		physics_body2D* BodyB = &World->Bodies[BodyBIndex];
 		
-		if(CheckCollision2D(BodyA, BodyB, &OutNormal, &OutDepth))
+		if(CheckCollision2D(World, BodyAIndex, BodyBIndex, &OutNormal, &OutDepth))
 		{
 			BodyA->IsCollided = true;
 			BodyB->IsCollided = true;
 			
-			// NOTE: Compress this code
-			if(BodyA->IsStatic)
+			if(!BodyA->IsStatic && !BodyB->IsStatic)
 			{
-				BodyB->Position = BodyB->Position + OutNormal * (OutDepth);
-			}
-			else if(BodyB->IsStatic)
-			{
-				BodyA->Position = BodyA->Position - OutNormal * (OutDepth);
-			}
-			else
-			{
-				BodyA->Position = BodyA->Position - (OutNormal * (OutDepth * 0.5f));
-				BodyB->Position = BodyB->Position + (OutNormal * (OutDepth * 0.5f));
+				real32 RelVx = World->VelX[BodyBIndex] - World->VelX[BodyAIndex];
+				real32 RelVy = World->VelY[BodyBIndex] - World->VelY[BodyAIndex];
+				real32 RelSpeedSq = RelVx * RelVx + RelVy * RelVy;
+				real32 WakeThreshSq = PhysicsConfig::WakeLinearThreshold * PhysicsConfig::WakeLinearThreshold;
+				
+				if(OutDepth > PhysicsConfig::WakePenetrationThreshold || RelSpeedSq > WakeThreshSq)
+				{
+					if(BodyA->IsSleeping)
+					{
+						WakeBody(World, BodyAIndex);
+						WakeConnectedSleepingBodies(World, BodyAIndex);
+					}
+					if(BodyB->IsSleeping)
+					{
+						WakeBody(World, BodyBIndex);
+						WakeConnectedSleepingBodies(World, BodyBIndex);
+					}
+				}
 			}
 			
-			FindContactPoints(BodyA, BodyB, &Contact1, &Contact2, &ContactPoints);
+			real32 InvMassA = World->InvMass[BodyAIndex];
+			real32 InvMassB = World->InvMass[BodyBIndex];
+			real32 TotalInvMass = InvMassA + InvMassB;
+			if(TotalInvMass > 0.0f)
+			{
+				real32 CorrectionDepth = MAX(OutDepth - PhysicsConfig::PenetrationSlop, 0.0f) * PhysicsConfig::PenetrationCorrectionPercent;
+				if(CorrectionDepth > 0.0f)
+				{
+					real32 CorrectionPerInvMass = CorrectionDepth / TotalInvMass;
+					if(!BodyA->IsStatic)
+					{
+						World->PosX[BodyAIndex] -= OutNormal.x * CorrectionPerInvMass * InvMassA;
+						World->PosY[BodyAIndex] -= OutNormal.y * CorrectionPerInvMass * InvMassA;
+						BodyA->TransformUpdateRequired = true;
+						BodyA->AabbUpdateRequired = true;
+					}
+					if(!BodyB->IsStatic)
+					{
+						World->PosX[BodyBIndex] += OutNormal.x * CorrectionPerInvMass * InvMassB;
+						World->PosY[BodyBIndex] += OutNormal.y * CorrectionPerInvMass * InvMassB;
+						BodyB->TransformUpdateRequired = true;
+						BodyB->AabbUpdateRequired = true;
+					}
+				}
+			}
+			
+			FindContactPointsSIMD(World, BodyAIndex, BodyBIndex, &Contact1, &Contact2, &ContactPoints);
 			
 			collision_manifold CollisionManifold = 
-				CreateCollisionManifold(BodyA, 
-										BodyB, 
+				CreateCollisionManifold(BodyAIndex, 
+										BodyBIndex, 
 										OutNormal, 
 										OutDepth, 
 										Contact1, 
@@ -1003,16 +1017,24 @@ CollisionResolutionNarrowPhase(physics_world2D* World)
 	
 	
 	// TODO: Remove collision manifolds array and resolve collision from contact pairs
+	for(int SolverIter = 0; SolverIter < SolverIterations; SolverIter++)
+	{
+		for(uint32 i = 0; 
+			i < World->CollisionManifoldsCount; 
+			i++)
+		{
+			collision_manifold CollisionManifold = World->CollisionManifolds[i];
+			ResolveCollisionWithRotation(World, &CollisionManifold);
+		}
+	}
+	
+#if SHOW_CONTACT_POINTS
 	for(uint32 i = 0; 
 		i < World->CollisionManifoldsCount; 
 		i++)
 	{
-		
 		collision_manifold CollisionManifold = World->CollisionManifolds[i];
-		ResolveCollisionWithRotation(&CollisionManifold);
-		
-#if SHOW_CONTACT_POINTS
-		if (World->ContactPointsCount < MAX_CONTACT_POINTS)
+		if (World->ContactPointsCount < PhysicsConfig::MaxContactPoints)
 		{
 			if(CollisionManifold.ContactCount > 0)
 			{
@@ -1025,12 +1047,11 @@ CollisionResolutionNarrowPhase(physics_world2D* World)
 				{
 					if(!ContainsContact(World->ContactPoints, World->ContactPointsCount, CollisionManifold.Contact2))
 					{
-						
-						World->ContactPoints[World->ContactPointsCount++]  = CollisionManifold.Contact2;
+						World->ContactPoints[World->ContactPointsCount++] = CollisionManifold.Contact2;
 					}
 				}
 			}
 		}
-#endif
 	}
+#endif
 }

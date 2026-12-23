@@ -6,8 +6,8 @@
 struct
 collision_manifold
 {
-	physics_body2D* BodyA;
-	physics_body2D* BodyB;
+	uint32 BodyAIndex;
+	uint32 BodyBIndex;
 	
 	vec2 OutNormal;
 	real32 OutDepth;
@@ -21,8 +21,8 @@ collision_manifold
 struct
 contact_pair
 {
-	physics_body2D* BodyA;
-	physics_body2D* BodyB;
+	uint32 BodyAIndex;
+	uint32 BodyBIndex;
 };
 
 

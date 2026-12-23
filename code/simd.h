@@ -26,29 +26,42 @@ inline f32x4 F32x4Div(f32x4 A, f32x4 B)   { return _mm_div_ps(A, B); }
 inline f32x4 F32x4Sqrt(f32x4 V)           { return _mm_sqrt_ps(V); }
 
 inline f32x4 F32x4CmpGt(f32x4 A, f32x4 B) { return _mm_cmpgt_ps(A, B); }
+inline f32x4 F32x4CmpEq(f32x4 A, f32x4 B) { return _mm_cmpeq_ps(A, B); }
 inline f32x4 F32x4And(f32x4 A, f32x4 B)   { return _mm_and_ps(A, B); }
 
 inline uint32 F32x4MoveMask(f32x4 V)      { return (uint32)_mm_movemask_ps(V); }
 
-inline real32 F32x4MinHorizontal(f32x4 V)
+inline real32 
+F32x4MinHorizontal(f32x4 V)
 {
 	V = _mm_min_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(2, 3, 0, 1)));
 	V = _mm_min_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(1, 0, 3, 2)));
 	return _mm_cvtss_f32(V);
 }
 
-inline real32 F32x4MaxHorizontal(f32x4 V)
+inline real32 
+F32x4MaxHorizontal(f32x4 V)
 {
 	V = _mm_max_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(2, 3, 0, 1)));
 	V = _mm_max_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(1, 0, 3, 2)));
 	return _mm_cvtss_f32(V);
 }
 
-inline real32 F32x4SumHorizontal(f32x4 V)
+inline real32 
+F32x4SumHorizontal(f32x4 V)
 {
 	V = _mm_add_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(2, 3, 0, 1)));
     V = _mm_add_ps(V, _mm_shuffle_ps(V, V, _MM_SHUFFLE(1, 0, 3, 2)));
     return _mm_cvtss_f32(V);
+}
+
+inline f32x4 F32x4Min(f32x4 A, f32x4 B) { return _mm_min_ps(A, B); }
+inline f32x4 F32x4Max(f32x4 A, f32x4 B) { return _mm_max_ps(A, B); }
+
+inline f32x4 
+F32x4RotateLeft1(f32x4 V)  
+{ 
+	return _mm_shuffle_ps(V, V, _MM_SHUFFLE(0, 3, 2, 1)); 
 }
 
 #elif defined(__aarch64__) || defined(_M_ARM64)
@@ -73,6 +86,7 @@ inline f32x4 F32x4Div(f32x4 A, f32x4 B)   { return vdivq_f32(A, B); }
 inline f32x4 F32x4Sqrt(f32x4 V)           { return vsqrtq_f32(V); }
 
 inline f32x4 F32x4CmpGt(f32x4 A, f32x4 B) { return vreinterpretq_f32_u32(vcgtq_f32(A, B)); }
+inline f32x4 F32x4CmpEq(f32x4 A, f32x4 B) { return vreinterpretq_f32_u32(vceqq_f32(A, B)); }
 
 inline f32x4 F32x4And(f32x4 A, f32x4 B)
 {
@@ -90,6 +104,10 @@ inline uint32 F32x4MoveMask(f32x4 V)
 inline real32 F32x4MinHorizontal(f32x4 V) { return vminvq_f32(V); }
 inline real32 F32x4MaxHorizontal(f32x4 V) { return vmaxvq_f32(V); }
 inline real32 F32x4SumHorizontal(f32x4 V) { return vaddvq_f32(V); }
+
+inline f32x4 F32x4Min(f32x4 A, f32x4 B) { return vminq_f32(A, B); }
+inline f32x4 F32x4Max(f32x4 A, f32x4 B) { return vmaxq_f32(A, B); }
+inline f32x4 F32x4RotateLeft1(f32x4 V)  { return vextq_f32(V, V, 1); }
 
 #else
 
@@ -113,12 +131,14 @@ F32x4LoadUnaligned(const real32* Ptr)
 	return { Ptr[0], Ptr[1], Ptr[2], Ptr[3] }; 
 }
 
-inline void  F32x4StoreUnaligned(real32* Ptr, f32x4 V)
+inline void  
+F32x4StoreUnaligned(real32* Ptr, f32x4 V)
 {
 	for(int i = 0; i < 4; i++) Ptr[i] = V.E[i];
 }
 
-inline void  F32x4Store(real32* Ptr, f32x4 V)
+inline void  
+F32x4Store(real32* Ptr, f32x4 V)
 {
 	for(int i = 0; i < 4; i++) Ptr[i] = V.E[i];
 }
@@ -165,6 +185,17 @@ F32x4CmpGt(f32x4 A, f32x4 B)
 }
 
 inline f32x4
+F32x4CmpEq(f32x4 A, f32x4 B)
+{
+	f32x4 R = {};
+	
+	for(int i = 0; i < 4; i++)
+		R.U[i] = (A.E[i] == B.E[i]) ? 0xFFFFFFFFu : 0u;
+	
+	return R;
+}
+
+inline f32x4
 F32x4And(f32x4 A, f32x4 B)
 {
 	f32x4 R = {};
@@ -205,6 +236,24 @@ inline real32 F32x4MaxHorizontal(f32x4 V)
 inline real32 F32x4SumHorizontal(f32x4 V)
 {
 	return V.E[0] + V.E[1] + V.E[2] + V.E[3];
+}
+
+inline f32x4 
+F32x4Min(f32x4 A, f32x4 B)
+{
+    return { MIN(A.E[0], B.E[0]), MIN(A.E[1], B.E[1]), MIN(A.E[2], B.E[2]), MIN(A.E[3], B.E[3]) };
+}
+
+inline f32x4 
+F32x4Max(f32x4 A, f32x4 B)
+{
+    return { MAX(A.E[0], B.E[0]), MAX(A.E[1], B.E[1]), MAX(A.E[2], B.E[2]), MAX(A.E[3], B.E[3]) };
+}
+
+inline f32x4 
+F32x4RotateLeft1(f32x4 V)
+{
+    return { V.E[1], V.E[2], V.E[3], V.E[0] };
 }
 
 #endif

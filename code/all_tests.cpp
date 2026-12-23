@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <math.h>
 #include "defines.h"
-#include "performance.h"
 #include "simple_math.h"
 #include "physics_2d.h"
 #include "transform_2d.h"
@@ -170,5 +169,3 @@ int main(int ArgsCount, char** Args)
 
     return (FailedSuites > 0 || GlobalFailedTests > 0) ? 1 : 0;
 }
-
-debug_record DebugRecordArray[__COUNTER__];

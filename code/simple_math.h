@@ -5,6 +5,7 @@
 #include "simd.h"
 
 #define PI 3.141592653f
+#define REAL_EPSILON 0.0001f
 
 inline real32 
 Abs(real32 x)
@@ -35,14 +36,44 @@ Floor(real32 f)
 }
 
 inline bool32 
-Equals(real32 A, real32 B)
+Equals(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
 {
-	bool32 Result = false;
-	
-	real32 Epsilon = 0.0001f;
-    Result = Abs(A - B) < Epsilon;
-	
-	return Result;
+    bool32 Result = Abs(A - B) < Epsilon;
+    return Result;
+}
+
+inline int32
+CompareReal(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
+{
+    if(Equals(A, B, Epsilon))
+    {
+        return 0;
+    }
+    return (A < B) ? -1 : 1;
+}
+
+inline bool32
+RealLessThan(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
+{
+    return CompareReal(A, B, Epsilon) < 0;
+}
+
+inline bool32
+RealLessThanOrEqual(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
+{
+    return CompareReal(A, B, Epsilon) <= 0;
+}
+
+inline bool32
+RealGreaterThan(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
+{
+    return CompareReal(A, B, Epsilon) > 0;
+}
+
+inline bool32
+RealGreaterThanOrEqual(real32 A, real32 B, real32 Epsilon = REAL_EPSILON)
+{
+    return CompareReal(A, B, Epsilon) >= 0;
 }
 
 inline real32 

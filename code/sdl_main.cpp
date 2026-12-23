@@ -373,8 +373,8 @@ main(int argc, char* argv[])
     (void)argv;
     LOG_INFO("Starting 2D Physics Engine Platform Host...");
     
-    uint64 PermanentStorageSize = Megabytes(256);
-    uint64 TransientStorageSize = Megabytes(64);
+    uint64 PermanentStorageSize = EngineConfig::PermanentStorageSize;
+    uint64 TransientStorageSize = EngineConfig::TransientStorageSize;
     uint64 TotalSize = PermanentStorageSize + TransientStorageSize;
     
     void* MemoryBlock = calloc(1, TotalSize);
@@ -402,9 +402,9 @@ main(int argc, char* argv[])
         LOG_WARNING("SDL_ttf could not initialize! SDL_ttf Error: %s", TTF_GetError());
     }
     
-    SDL_Window* Window = SDL_CreateWindow("2D Physics Engine",
+    SDL_Window* Window = SDL_CreateWindow(EngineConfig::WindowTitle,
                                           SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                          WINDOW_WIDTH, WINDOW_HEIGHT,
+                                          EngineConfig::WindowWidth, EngineConfig::WindowHeight,
                                           SDL_WINDOW_SHOWN);
     if(!Window)
     {
@@ -448,12 +448,13 @@ main(int argc, char* argv[])
 	// TODO: Customizable font during execution?
 	// TODO: Use temporary memory?
     // QUESTION: In platform dependent code can we directly use MemoryArena Initialized from game?
-	char FontPath[1024] = "assets/font/Consolas-Regular.ttf";
-    TTF_Font* Font = TTF_OpenFont(FontPath, 20);
+	char FontPath[1024];
+	snprintf(FontPath, sizeof(FontPath), "%s", EngineConfig::FontPath);
+    TTF_Font* Font = TTF_OpenFont(FontPath, EngineConfig::FontSize);
     if(!Font && BasePath)
     {
-        snprintf(FontPath, sizeof(FontPath), "%sassets/font/Consolas-Regular.ttf", BasePath);
-        Font = TTF_OpenFont(FontPath, 20);
+        snprintf(FontPath, sizeof(FontPath), "%s%s", BasePath, EngineConfig::FontPath);
+        Font = TTF_OpenFont(FontPath, EngineConfig::FontSize);
     }
     if(!Font)
     {
@@ -574,7 +575,7 @@ main(int argc, char* argv[])
                     if(Key == SDLK_DOWN)      
                         ProcessButton(&NewInput->MoveDown, IsDown);
                     if(Key == SDLK_LALT)
-                        ProcessButton(&NewInput->HighlightCollisions, IsDown);
+                        ProcessButton(&NewInput->HighlightActiveBodies, IsDown);
                     if(Key == SDLK_LCTRL)
 						ProcessButton(&NewInput->ChangeProfileMode, IsDown);
 					if(Key == SDLK_ESCAPE)
@@ -592,9 +593,9 @@ main(int argc, char* argv[])
         LastCounter = CurrentCounter;
         
         game_render_commands RenderCommands = {};
-        RenderCommands.Width = WINDOW_WIDTH;
-        RenderCommands.Height = WINDOW_HEIGHT;
-        RenderCommands.MaxBufferSize = Megabytes(4);
+        RenderCommands.Width = EngineConfig::WindowWidth;
+        RenderCommands.Height = EngineConfig::WindowHeight;
+        RenderCommands.MaxBufferSize = EngineConfig::RenderCommandBufferSize;
         RenderCommands.BufferBase = (uint8*)Memory.TransientStorage;
         RenderCommands.CurrentBufferSize = 0;
         RenderCommands.CommandCount = 0;
@@ -641,8 +642,8 @@ ExportAndRenderDebugRecords(game_memory* Memory, game_render_commands* RenderCom
     Memory->DebugRecordCount = (uint32)ARRAY_COUNT(DebugRecordArray);
     Memory->DebugRecords     = DebugRecordArray;
     
-	real32 Padding = 24.0f;
-    real32 DebugY = WINDOW_HEIGHT - 35.0f;
+	real32 Padding = EngineConfig::ProfilerLineSpacing;
+    real32 DebugY = (real32)EngineConfig::WindowHeight - EngineConfig::HostProfilerBottomOffset;
     for(uint32 RecordIndex = 0; RecordIndex < (uint32)ARRAY_COUNT(DebugRecordArray); ++RecordIndex)
     {
         debug_record* Record = DebugRecordArray + RecordIndex;
@@ -659,7 +660,7 @@ ExportAndRenderDebugRecords(game_memory* Memory, game_render_commands* RenderCom
                      "%s: %.2f Mcy (%u hits, %u cy/hit)",
                      Record->BlockName, MegaCycles, Record->HitCount, CyclesPerHit);
             
-            PushText(RenderCommands, vec(20.0f, DebugY), RecordBuf, vec(1.0f, 0.0f, 0.5f, 1.0f), 10);
+            PushText(RenderCommands, vec(EngineConfig::ProfilerPosX, DebugY), RecordBuf, vec(1.0f, 0.0f, 0.5f, 1.0f), EngineConfig::ProfilerFontSize);
             
             DebugY -= Padding;
             

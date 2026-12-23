@@ -39,6 +39,13 @@ global vec4 RED = {
 	.a=1.0f
 };
 
+global vec4 GREEN = {
+	.r=0.0f,
+	.g=1.0f,
+	.b=0.0f,
+	.a=1.0f
+};
+
 global vec4 YELLOW = {
 	.r=1.0f,
 	.g=1.0f,
@@ -57,7 +64,7 @@ struct game_state
     vec4* BodyColors;
     uint32 BodyColorsCount;
     
-    bool32 HighlightCollisions;
+    bool32 HighlightActiveBodies;
     bool32 WireframeMode;
 	
 	profiler_mode ProfilerMode;

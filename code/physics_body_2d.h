@@ -17,7 +17,6 @@ AABB
 	vec2 Min;
 };
 
-// TODO: Abstract out related data, optimize the fat struct
 struct
 physics_body2D
 {
@@ -39,29 +38,22 @@ physics_body2D
     // NOTE: 2 triangles, each has 3 vertices
     int Triangles[6];
 	
-	vec2 LinearVelocity;
-    vec2 Position;
-    
-    real32 Angle;
-    real32 AngularVelocity;
-    
     real32 Mass;
-    real32 InvMass;
     real32 Density;
     real32 Restitution;
     real32 Area;
     real32 StaticFriction;
 	real32 DynamicFriction;
 	
-    vec2 Force;
     real32 Inertia;
 	real32 InvIntertia;
 	
-	AABB Aabb;
 	bool32 AabbUpdateRequired;
 	
     bool32 IsStatic;
     bool32 IsCollided;
+    bool32 IsSleeping;
+    real32 SleepTimer;
 };
 
 #endif //PHYSICS_BODY_H

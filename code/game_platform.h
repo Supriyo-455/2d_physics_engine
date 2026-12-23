@@ -2,6 +2,7 @@
 #define GAME_PLATFORM_H
 
 #include "defines.h"
+#include "config.h"
 #include "simple_math.h"
 #include "performance.h"
 
@@ -30,7 +31,7 @@ struct game_input
             game_button_state SpawnBox;
             game_button_state Reset;
             game_button_state ToggleWireframe;
-            game_button_state HighlightCollisions;
+            game_button_state HighlightActiveBodies;
 			game_button_state ChangeProfileMode;
             game_button_state MoveLeft;
             game_button_state MoveRight;

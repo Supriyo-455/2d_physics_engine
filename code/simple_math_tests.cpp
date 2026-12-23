@@ -64,6 +64,29 @@ int test_scalars_equals() {
     ASSERT_CONDITION(!Equals(1.0f, 1.0002f), "Equals outside epsilon positive");
     ASSERT_CONDITION(!Equals(1.0f, 0.9998f), "Equals outside epsilon negative");
     ASSERT_CONDITION(!Equals(-1.0f, 1.0f), "Equals different signs");
+    ASSERT_CONDITION(Equals(1.0f, 1.02f, 0.05f), "Equals custom epsilon");
+    ASSERT_CONDITION(!Equals(1.0f, 1.1f, 0.05f), "Equals outside custom epsilon");
+
+    return 0;
+}
+
+int test_scalars_compare() {
+    ASSERT_CONDITION(CompareReal(1.0f, 1.0f) == 0, "CompareReal equal");
+    ASSERT_CONDITION(CompareReal(1.0f, 1.00005f) == 0, "CompareReal within epsilon");
+    ASSERT_CONDITION(CompareReal(1.0f, 2.0f) == -1, "CompareReal less than");
+    ASSERT_CONDITION(CompareReal(2.0f, 1.0f) == 1, "CompareReal greater than");
+
+    ASSERT_CONDITION(RealLessThan(1.0f, 1.001f), "RealLessThan strict");
+    ASSERT_CONDITION(!RealLessThan(1.0f, 1.00005f), "RealLessThan within epsilon is false");
+    ASSERT_CONDITION(RealLessThanOrEqual(1.0f, 1.00005f), "RealLessThanOrEqual within epsilon");
+    ASSERT_CONDITION(RealLessThanOrEqual(0.5f, 1.0f), "RealLessThanOrEqual strictly less");
+    ASSERT_CONDITION(!RealLessThanOrEqual(1.001f, 1.0f), "RealLessThanOrEqual strictly greater is false");
+
+    ASSERT_CONDITION(RealGreaterThan(1.001f, 1.0f), "RealGreaterThan strict");
+    ASSERT_CONDITION(!RealGreaterThan(1.00005f, 1.0f), "RealGreaterThan within epsilon is false");
+    ASSERT_CONDITION(RealGreaterThanOrEqual(1.0f, 1.00005f), "RealGreaterThanOrEqual within epsilon");
+    ASSERT_CONDITION(RealGreaterThanOrEqual(2.0f, 1.0f), "RealGreaterThanOrEqual strictly greater");
+    ASSERT_CONDITION(!RealGreaterThanOrEqual(1.0f, 1.001f), "RealGreaterThanOrEqual strictly less is false");
 
     return 0;
 }
@@ -122,6 +145,7 @@ int test_scalars() {
     f += test_scalars_round();
     f += test_scalars_floor();
     f += test_scalars_equals();
+    f += test_scalars_compare();
     f += test_scalars_clamp();
     f += test_scalars_srgb();
     return f;
