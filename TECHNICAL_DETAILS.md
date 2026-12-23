@@ -30,6 +30,11 @@ This document provides an in-depth technical analysis of the 2D Physics Engine's
   - [Impulse Resolution & Friction](#impulse-resolution--friction)
   - [Body Activation & Sleeping System](#body-activation--sleeping-system)
   - [Camera & Coordinate Projection](#camera--coordinate-projection)
+    - [`simple_camera` State & Initialization](#simple_camera-state--initialization)
+    - [Frame-by-Frame Camera Walkthrough](#frame-by-frame-camera-walkthrough)
+    - [Coordinate Math (`WorldToScreen` & `GetRelativeWorldPosition`)](#coordinate-math-worldtoscreen--getrelativeworldposition)
+    - [Panning & Cursor-Anchored Zoom (`PanCamera` & `ZoomCamera`)](#panning--cursor-anchored-zoom-pancamera--zoomcamera)
+    - [Visibility & Camera-Relative Culling (`IsVisible` & `DeleteOutofReachPhysicsBodies`)](#visibility--camera-relative-culling-isvisible--deleteoutofreachphysicsbodies)
 - [Portable SIMD & SoA Architecture](#portable-simd--soa-architecture)
   - [Cross-Platform `f32x4` & `u8x16` Abstraction (`code/simd.h`)](#cross-platform-f32x4--u8x16-abstraction-codesimdh)
   - [SoA Kinematics & Box Vertices](#soa-kinematics--box-vertices)
@@ -367,12 +372,75 @@ stateDiagram-v2
    - Toggling `HighlightActiveBodies` (`Left Alt`) outlines active dynamic bodies (`!IsStatic && !IsSleeping`) in **green** (`GREEN`), sleeping/static bodies in **gray** (`GRAY`), and prints the live `Active` body count in the HUD.
 
 ### Camera & Coordinate Projection
-*Files: [`code/camera.h`](code/camera.h), [`code/camera.cpp`](code/camera.cpp)*
+*Files: [`code/camera.h`](code/camera.h), [`code/camera.cpp`](code/camera.cpp), [`code/game.cpp`](code/game.cpp), [`code/config.h`](code/config.h)*
 
-- Initialized to match the full window dimensions (`EngineConfig::WindowWidth x EngineConfig::WindowHeight`, `1300 x 1000`, centered at `(650, 500)`).
-- World-to-screen (`WorldToScreen`) and screen-to-world (`GetRelativeWorldPosition`) transformations.
-- Smooth panning with right-click drag (`PanCamera`) and exponential zoom centered on mouse coordinates (`ZoomCamera`).
-- Frustum visibility check (`IsVisible`) and $O(1)$ swap-and-pop out-of-bounds entity cleanup (`DeleteOutofReachPhysicsBodies`) with `PhysicsConfig::CullPaddingMargin` (`1000.0f`) outside the `MinZoom` camera viewport (calling `WakeConnectedSleepingBodies` before swapping and keeping `Bodies`, SoA kinematics, `Awake`, `AabbMinX..AabbMaxY`, and `BodyColors` synchronized).
+The camera is a 2D orthographic center-anchored viewport (`simple_camera`) that maps between world-space physics coordinates and window-space pixel coordinates without allocating memory or mutating physics state.
+
+#### `simple_camera` State & Initialization
+Defined in [`code/camera.h`](code/camera.h#L6-L18) and initialized once in `InitGameState` ([`code/game.cpp`](code/game.cpp#L175-L181)):
+
+| Field | Initial Value | Purpose |
+| :--- | :--- | :--- |
+| `Position` | `(WindowWidth * 0.5f, WindowHeight * 0.5f)` = `(650, 500)` | World-space point locked to the **center** of the screen. |
+| `Width`, `Height` | `EngineConfig::WindowWidth` (`1300`), `EngineConfig::WindowHeight` (`1000`) | Viewport dimensions in screen pixels. |
+| `Zoom` | `CameraConfig::DefaultZoom` (`1.0f`) | World-to-screen scale factor (`pixels per world unit`). |
+| `MinZoom`, `MaxZoom` | `CameraConfig::MinZoom` (`1.0f`), `CameraConfig::MaxZoom` (`10.0f`) | Inclusive zoom bounds enforced after every wheel step. |
+| `Pan` | `0.0f` | Reserved scalar field (panning updates `Position` directly). |
+
+#### Frame-by-Frame Camera Walkthrough
+
+```mermaid
+flowchart LR
+    A["SDL Events<br/>(MousePos, MouseRel, Wheel)"] --> B["HandleInput<br/>PanCamera & ZoomCamera"]
+    B --> C["GetRelativeWorldPosition<br/>(Screen Cursor -> World Spawn Pos)"]
+    C --> D["UpdatePhysicsWorld2d<br/>(Simulates in World Space)"]
+    D --> E["DeleteOutofReachPhysicsBodies<br/>(Culls outside Camera +/- 1000 px)"]
+    E --> F["GameUpdateAndRender<br/>WorldToScreen & ScaledRadius -> Render Queue"]
+```
+
+1. **Host Input Collection ([`code/sdl_main.cpp`](code/sdl_main.cpp#L506-L548))**: Each frame reads absolute `MousePos`, accumulates relative pointer movement `MouseRel` (`SDL_MOUSEMOTION`), accumulates vertical scroll `MouseWheelDelta` (`SDL_MOUSEWHEEL`), and tracks right mouse button state (`MouseButtons[1]`).
+2. **Camera Controls (`HandleInput` in [`code/game.cpp`](code/game.cpp#L293-L315))**:
+   - If right mouse button is held (`Input->MouseButtons[1].EndedDown`), calls `PanCamera(&GameState->Camera, Input->MouseRel.x, Input->MouseRel.y)`.
+   - If `Input->MouseWheelDelta != 0`, calls `ZoomCamera(&GameState->Camera, Input->MousePos.x, Input->MousePos.y, Input->MouseWheelDelta)`.
+   - Converts the current cursor coordinates into world space via `GetRelativeWorldPosition` so left-click / `C` / `B` spawns bodies directly under the cursor regardless of pan or zoom.
+3. **World Simulation & Boundary Culling**: Physics runs purely in world coordinates; afterward `DeleteOutofReachPhysicsBodies` removes dynamic bodies that travel too far outside the camera's `MinZoom` region.
+4. **Render Projection (`GameUpdateAndRender` in [`code/game.cpp`](code/game.cpp#L405-L428))**:
+   - **Boxes**: Each of the 4 transformed world corners (`TransformedX[v]`, `TransformedY[v]`) passes through `WorldToScreen` and is queued via `PushQuad`.
+   - **Circles**: Center `Pos` passes through `WorldToScreen`, and radius is scaled linearly (`ScaledRadius = Body->Radius * GameState->Camera.Zoom`) before calling `PushCircle`.
+
+#### Coordinate Math (`WorldToScreen` & `GetRelativeWorldPosition`)
+Screen `(0, 0)` is the top-left of the window, so `(Width * 0.5f, Height * 0.5f)` is the screen center where `Camera->Position` projects:
+
+- **Forward Projection (`WorldToScreen`, [`code/camera.cpp`](code/camera.cpp#L24-L31))**:
+  $$\text{Screen} = (\text{World} - \text{Position}) \cdot \text{Zoom} + \left(\frac{\text{Width}}{2}, \frac{\text{Height}}{2}\right)$$
+  1. Subtract `Cam->Position` to get coordinates relative to the camera center in world units.
+  2. Multiply by `Cam->Zoom` to scale world units into screen pixels.
+  3. Add `(Cam->Width * 0.5f, Cam->Height * 0.5f)` to shift the origin from screen center back to top-left.
+
+- **Inverse Projection (`GetRelativeWorldPosition`, [`code/camera.cpp`](code/camera.cpp#L33-L43))**:
+  $$\text{Offset} = \text{Screen} - \left(\frac{\text{Width}}{2}, \frac{\text{Height}}{2}\right), \qquad \text{World} = \text{Position} + \frac{\text{Offset}}{\text{Zoom}}$$
+  Reverses the three steps in opposite order so clicking anywhere on a zoomed/panned screen maps back to the exact world point.
+
+#### Panning & Cursor-Anchored Zoom (`PanCamera` & `ZoomCamera`)
+- **Zoom-Invariant Panning (`PanCamera`, [`code/camera.cpp`](code/camera.cpp#L45-L52))**:
+  $$\text{Position}_{\text{new}} = \text{Position}_{\text{old}} - \frac{(\Delta x_{\text{mouse}}, \Delta y_{\text{mouse}})}{\text{Zoom}}$$
+  - Subtracting the delta drags the world *with* the cursor (moving the mouse right shifts the camera left so world geometry moves right on screen).
+  - Dividing by `Zoom` converts screen pixel deltas into world units so 1 pixel of mouse drag always moves the world by 1 screen pixel at any zoom level.
+
+- **Cursor-Anchored Exponential Zoom (`ZoomCamera`, [`code/camera.cpp`](code/camera.cpp#L54-L74))**:
+  Rather than zooming around the screen center (which shifts whatever the user is pointing at away from the cursor), `ZoomCamera` locks the world point under `(ZoomXPos, ZoomYPos)` in place in four steps:
+  1. Compute cursor offset from screen center: `Offset = (ZoomXPos - Width / 2, ZoomYPos - Height / 2)`.
+  2. Sample the world point currently under the cursor *before* zooming: `WorldBefore = Position + Offset / Zoom`.
+  3. Apply exponential zoom using `CameraConfig::ZoomStepFactor` (`1.1f`): `Zoom *= 1.1f` when `ZoomWeight > 0`, otherwise `Zoom /= 1.1f`, then clamp `Zoom` to `[MinZoom, MaxZoom]`.
+  4. Re-anchor `Position` so `WorldBefore` projects back to the exact same screen `Offset` under the new `Zoom`:
+     $$\text{Position}_{\text{new}} = \text{WorldBefore} - \frac{\text{Offset}}{\text{Zoom}_{\text{new}}}$$
+
+#### Visibility & Camera-Relative Culling (`IsVisible` & `DeleteOutofReachPhysicsBodies`)
+- **`IsVisible` ([`code/camera.cpp`](code/camera.cpp#L2-L22))**: Helper performing an axis-aligned overlap check between an object's bounding rectangle (`ObjectX/Y ± ObjectWidth/Height / 2`) and the camera's minimum-zoom viewport (`Width / MinZoom` × `Height / MinZoom` centered at `Position`).
+- **`DeleteOutofReachPhysicsBodies` ([`code/game.cpp`](code/game.cpp#L109-L162))**:
+  - Uses `EngineConfig::WindowWidth / MinZoom` and `EngineConfig::WindowHeight / MinZoom` centered at `Camera.Position`, expanded on all four sides by `PhysicsConfig::CullPaddingMargin` (`1000.0f` px).
+  - Anchoring bounds to `MinZoom` + a `1000.0f` margin prevents dynamic bodies from being deleted just because the user zoomed in or panned a short distance away.
+  - Any dynamic body whose `AABB` (`GetAABBFromPhysicsBodySIMD`) lies strictly outside `[BoundLeft, BoundRight] × [BoundTop, BoundBottom]` wakes adjacent stacked bodies (`WakeConnectedSleepingBodies`) and is removed in $O(1)$ via swap-and-pop across `Bodies`, SoA kinematics (`PosX..Awake`), `AabbMinX..AabbMaxY`, and `BodyColors`.
 
 ---
 
