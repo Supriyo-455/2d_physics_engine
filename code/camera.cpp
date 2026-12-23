@@ -1,5 +1,4 @@
 
-// TODO: Fix deletion logic for bodies out of screen bounds
 inline bool32 
 IsVisible(real32 ObjectX, real32 ObjectY,
           real32 ObjectWidth, real32 ObjectHeight,

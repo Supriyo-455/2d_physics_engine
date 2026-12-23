@@ -33,15 +33,12 @@ physics_world2D
 	real32* AabbMaxX;
 	real32* AabbMaxY;
 	
-	// TODO: Store contact pairs data in physics body itself, not in world
 	contact_pair* ContactPairs;
 	uint32 ContactPairsCount;
 	
-	// TODO: Store collision manifold in physics body itself, not in world
 	collision_manifold* CollisionManifolds;
 	uint32 CollisionManifoldsCount;
 	
-	// TODO: Store Contact points in physics body itself, not in world
 	vec2* ContactPoints;
 	uint32 ContactPointsCount;
 	

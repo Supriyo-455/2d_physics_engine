@@ -295,7 +295,7 @@ ProjectCircle(vec2 Center, real32 Radius, vec2 Axis, real32* Min, real32* Max)
 }
 
 int
-FindClosestVertexOnPolygon(vec2 CircleCenter, const real32* PolygonVertsX, const real32* PolygonVertsY, int PolygonVerticesCount)
+FindClosestVertexOnPolygonSIMD(vec2 CircleCenter, const real32* PolygonVertsX, const real32* PolygonVertsY, int PolygonVerticesCount)
 {
 	if(PolygonVerticesCount == 4)
 	{
@@ -424,13 +424,35 @@ IntegratePhysicsWorld2dSIMD(physics_world2D* World, real32 ElapsedTime)
 		// NOTE: Vel = (Vel * LinearDamp + ActiveInvMass * (Gravity * ForceMultiplier * dt + Force * dt)) * Awake
 		// NOTE: Preserve AngularVelocity for static kinematic bodies (Awake == 0) while damping awake dynamic bodies
 		f32x4 EffectiveAngDamp = F32x4Add(F32x4Sub(One, Awake), F32x4Mul(AngularDamp, Awake));
-		Vx   = F32x4Mul(F32x4Add(F32x4Mul(Vx, LinearDamp), F32x4Mul(InvM, F32x4Add(GravX, F32x4Mul(Fx, Dt)))), Awake);
-		Vy   = F32x4Mul(F32x4Add(F32x4Mul(Vy, LinearDamp), F32x4Mul(InvM, F32x4Add(GravY, F32x4Mul(Fy, Dt)))), Awake);
+		
+		Vx = F32x4Mul(F32x4Add(F32x4Mul(Vx, LinearDamp), 
+							   F32x4Mul(InvM, 
+										F32x4Add(GravX, 
+												 F32x4Mul(Fx, Dt)
+												 )
+										)
+							   ),
+					  Awake
+					  );
+		
+		Vy = F32x4Mul(F32x4Add(
+							   F32x4Mul(Vy, LinearDamp),
+							   F32x4Mul(InvM, 
+										F32x4Add(GravY, 
+												 F32x4Mul(Fy, Dt)
+												 )
+										)
+							   ), 
+					  Awake
+					  );
+		
 		AngV = F32x4Mul(AngV, EffectiveAngDamp);
 		
-		// NOTE: Pos += Vel * dt; Angle += AngVel * dt
+		// NOTE: Pos += Vel * dt
 		Px  = F32x4Add(Px, F32x4Mul(Vx, Dt));
 		Py  = F32x4Add(Py, F32x4Mul(Vy, Dt));
+		
+		// NOTE: Angle += AngVel * dt
 		Ang = F32x4Add(Ang, F32x4Mul(AngV, Dt));
 		
 		F32x4Store(&World->VelX[i], Vx);
@@ -477,6 +499,7 @@ internal void
 UpdatePhysicsWorldSleepState(physics_world2D* World, real32 Dt)
 {
 	real32 SleepLinearThreshSq = PhysicsConfig::SleepLinearThreshold * PhysicsConfig::SleepLinearThreshold;
+	
 	for(uint32 i = 0; i < World->BodyCount; i++)
 	{
 		physics_body2D* Body = &World->Bodies[i];

@@ -32,7 +32,8 @@ ZeroSize(uint64 Size, void* Ptr)
 void 
 MemoryCopy(uint64 Size, void* SourceInit, void* DestInit)
 {
-	if(!SourceInit || !DestInit || Size == 0 || SourceInit == DestInit) return;
+	if(!SourceInit || !DestInit || Size == 0 || SourceInit == DestInit) 
+		return;
 	
 	const uint8* Source = (const uint8*)SourceInit;
 	uint8* Dest = (uint8*)DestInit;

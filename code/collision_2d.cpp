@@ -79,10 +79,68 @@ FindClosestPointAndMinDistanceFromALineSegment(vec2 LineSegA,
 	*MinDistance = DistanceSquared(P, *ClosestPoint);
 }
 
-// TODO: Contact Point Search for Boxes (4 Edges Simultaneously)
-internal void FindClosestPointAgainstBoxEdgesSIMD(f32x4 Ax, f32x4 Ay, f32x4 ABx, f32x4 ABy, f32x4 ABDotAB,
-                                                  real32 PointX, real32 PointY,
-                                                  real32* MinDistance, vec2* Contact1, vec2* Contact2, uint32* ContactCount);
+internal void
+FindClosestPointAgainstBoxEdgesSIMD(f32x4 Ax, f32x4 Ay, f32x4 ABx, f32x4 ABy, f32x4 ABDotAB,
+                                    real32 PointX, real32 PointY,
+                                    real32* MinDistance, vec2* Contact1, vec2* Contact2, uint32* ContactCount)
+{
+    f32x4 Px = F32x4Set1(PointX);
+    f32x4 Py = F32x4Set1(PointY);
+	
+    f32x4 APx = F32x4Sub(Px, Ax);
+    f32x4 APy = F32x4Sub(Py, Ay);
+    f32x4 Proj = F32x4Add(F32x4Mul(ABx, APx), F32x4Mul(ABy, APy));
+	
+    // NOTE: Branchless clamp(Proj / ABDotAB, 0.0f, 1.0f) across all 4 edges
+    f32x4 D = F32x4Div(Proj, ABDotAB);
+    D = F32x4Max(F32x4Set1(0.0f), F32x4Min(F32x4Set1(1.0f), D));
+	
+    f32x4 Cx = F32x4Add(Ax, F32x4Mul(ABx, D));
+    f32x4 Cy = F32x4Add(Ay, F32x4Mul(ABy, D));
+	
+    f32x4 Dx = F32x4Sub(Px, Cx);
+    f32x4 Dy = F32x4Sub(Py, Cy);
+    f32x4 DistSq = F32x4Add(F32x4Mul(Dx, Dx), F32x4Mul(Dy, Dy));
+	
+    real32 BestForPoint = F32x4MinHorizontal(DistSq);
+    real32 ContactDistEpsilon = 0.001f;
+    if(RealLessThanOrEqual(BestForPoint, *MinDistance, ContactDistEpsilon))
+    {
+        real32 DistArr[4], CxArr[4], CyArr[4];
+        F32x4StoreUnaligned(DistArr, DistSq);
+        F32x4StoreUnaligned(CxArr, Cx);
+        F32x4StoreUnaligned(CyArr, Cy);
+		
+        for(int e = 0; e < 4; e++)
+        {
+            vec2 Closest = { CxArr[e], CyArr[e] };
+            if(RealLessThan(DistArr[e], *MinDistance, ContactDistEpsilon))
+            {
+                *MinDistance = DistArr[e];
+                *ContactCount = 1;
+                *Contact1 = Closest;
+            }
+            else if(Equals(*MinDistance, DistArr[e], ContactDistEpsilon))
+            {
+                if(*ContactCount == 0)
+                {
+                    *MinDistance = DistArr[e];
+                    *ContactCount = 1;
+                    *Contact1 = Closest;
+                }
+                else if(!Equals(*Contact1, Closest))
+                {
+                    *ContactCount = 2;
+                    *Contact2 = Closest;
+                    if(DistArr[e] < *MinDistance)
+                    {
+                        *MinDistance = DistArr[e];
+                    }
+                }
+            }
+        }
+    }
+}
 
 void
 FindContactPointsCircleAndPolygonSIMD(vec2 CircleCenter, 
@@ -147,68 +205,6 @@ FindContactPointsCircles(vec2 CenterA,
 	*ContactPoint = CenterA + Direction * RadiusA;
 }
 
-internal void
-FindClosestPointAgainstBoxEdgesSIMD(f32x4 Ax, f32x4 Ay, f32x4 ABx, f32x4 ABy, f32x4 ABDotAB,
-                                    real32 PointX, real32 PointY,
-                                    real32* MinDistance, vec2* Contact1, vec2* Contact2, uint32* ContactCount)
-{
-    f32x4 Px = F32x4Set1(PointX);
-    f32x4 Py = F32x4Set1(PointY);
-	
-    f32x4 APx = F32x4Sub(Px, Ax);
-    f32x4 APy = F32x4Sub(Py, Ay);
-    f32x4 Proj = F32x4Add(F32x4Mul(ABx, APx), F32x4Mul(ABy, APy));
-	
-    // NOTE: Branchless clamp(Proj / ABDotAB, 0.0f, 1.0f) across all 4 edges
-    f32x4 D = F32x4Div(Proj, ABDotAB);
-    D = F32x4Max(F32x4Set1(0.0f), F32x4Min(F32x4Set1(1.0f), D));
-	
-    f32x4 Cx = F32x4Add(Ax, F32x4Mul(ABx, D));
-    f32x4 Cy = F32x4Add(Ay, F32x4Mul(ABy, D));
-	
-    f32x4 Dx = F32x4Sub(Px, Cx);
-    f32x4 Dy = F32x4Sub(Py, Cy);
-    f32x4 DistSq = F32x4Add(F32x4Mul(Dx, Dx), F32x4Mul(Dy, Dy));
-	
-    real32 BestForPoint = F32x4MinHorizontal(DistSq);
-    real32 ContactDistEpsilon = 0.001f;
-    if(RealLessThanOrEqual(BestForPoint, *MinDistance, ContactDistEpsilon))
-    {
-        real32 DistArr[4], CxArr[4], CyArr[4];
-        F32x4StoreUnaligned(DistArr, DistSq);
-        F32x4StoreUnaligned(CxArr, Cx);
-        F32x4StoreUnaligned(CyArr, Cy);
-		
-        for(int e = 0; e < 4; e++)
-        {
-            vec2 Closest = { CxArr[e], CyArr[e] };
-            if(RealLessThan(DistArr[e], *MinDistance, ContactDistEpsilon))
-            {
-                *MinDistance = DistArr[e];
-                *ContactCount = 1;
-                *Contact1 = Closest;
-            }
-            else if(Equals(*MinDistance, DistArr[e], ContactDistEpsilon))
-            {
-                if(*ContactCount == 0)
-                {
-                    *MinDistance = DistArr[e];
-                    *ContactCount = 1;
-                    *Contact1 = Closest;
-                }
-                else if(!Equals(*Contact1, Closest))
-                {
-                    *ContactCount = 2;
-                    *Contact2 = Closest;
-                    if(DistArr[e] < *MinDistance)
-                    {
-                        *MinDistance = DistArr[e];
-                    }
-                }
-            }
-        }
-    }
-}
 
 void
 FindContactPointsBoxesSIMD(const real32* VerticesAX, const real32* VerticesAY, int VerticesACount,
@@ -500,10 +496,10 @@ IntersectCircleAndPolygon(physics_world2D* World, uint32 CircleIndex, uint32 Pol
     }
     
     {
-        int ClosestPointIndex = FindClosestVertexOnPolygon(CirclePos, 
-														   Polygon->TransformedX,
-														   Polygon->TransformedY,
-														   PolygonVertsCount);
+        int ClosestPointIndex = FindClosestVertexOnPolygonSIMD(CirclePos, 
+															   Polygon->TransformedX,
+															   Polygon->TransformedY,
+															   PolygonVertsCount);
         vec2 ClosestPoint = vec(Polygon->TransformedX[ClosestPointIndex],
                                 Polygon->TransformedY[ClosestPointIndex]);
         

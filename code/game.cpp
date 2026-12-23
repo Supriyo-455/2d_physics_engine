@@ -29,7 +29,6 @@ GenerateDarkRandomColors(vec4* ColorArray, int ArrayCount)
     }
 }
 
-// TODO: Possible way to optimize using SIMD, 128 iterations per 4 wide simd
 void
 UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 {
@@ -42,15 +41,15 @@ UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 		i < World->BodyCount; 
 		i++)
 	{
-		physics_body2D* B = &World->Bodies[i];
-		bool32 IsRotatingStatic = B->IsStatic && !Equals(World->AngularVelocity[i], 0.0f);
-		if((B->IsStatic && !IsRotatingStatic) || B->IsSleeping) 
+		physics_body2D* Body = &World->Bodies[i];
+		bool32 IsRotatingStatic = Body->IsStatic && !Equals(World->AngularVelocity[i], 0.0f);
+		if((Body->IsStatic && !IsRotatingStatic) || Body->IsSleeping) 
 			continue;
 		
-		real32 ApproxRadius = (B->Shape == CIRCLE) ? 
-			B->Radius : MAX(B->Width, B->Height) * 0.5f;
+		real32 ApproxRadius = (Body->Shape == CIRCLE) ? 
+			Body->Radius : MAX(Body->Width, Body->Height) * 0.5f;
 		
-		vec2 LinearVelocity = B->IsStatic ? vec(0.0f, 0.0f) : vec(World->VelX[i], World->VelY[i]);
+		vec2 LinearVelocity = Body->IsStatic ? vec(0.0f, 0.0f) : vec(World->VelX[i], World->VelY[i]);
 		real32 Speed = Magnitude(LinearVelocity) + Abs(World->AngularVelocity[i]) * ApproxRadius;
 		
 		if(Speed > MaxSpeed) 
@@ -267,7 +266,7 @@ InitGameState(game_memory* Memory, game_state* GameState)
         GameState->World->AngularVelocity[LowerPropellerIndex] = SpawnConfig::LowerPropellerAngularVelocity;
         GameState->BodyColors[GameState->BodyColorsCount++] = GenerateDarkRandomColor();
         
-        // Spawn a couple of demo falling bodies
+        // NOTE: Spawn a couple of demo falling bodies
         CreateCirclePhysicsBody2D(GameState->World, 
                                   vec(ScreenWidth / 2.0f + SpawnConfig::InitialCircleOffsetX, SpawnConfig::InitialCirclePosY), 
                                   SpawnConfig::InitialCircleRadius,
