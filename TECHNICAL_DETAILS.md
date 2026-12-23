@@ -101,6 +101,10 @@ Rather than compiling the platform layer, renderer, and game logic into a monoli
 
 ### Architecture Flow Diagram
 
+<p align="center">
+  <img src="assets/diagrams/architecture_pipeline.jpg" alt="Decoupled Architecture Pipeline" width="850"/>
+</p>
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -175,6 +179,10 @@ All persistent structures are allocated through bump allocators:
 - `TempMemoryArenaBegin` / `TempMemoryArenaEnd`: Scoped sub-arenas that restore previous allocation watermarks for local scratch tasks.
 
 ### Visual Memory Map
+
+<p align="center">
+  <img src="assets/diagrams/memory_arena_layout.jpg" alt="Contiguous 320 MB Memory Arena Layout" width="850"/>
+</p>
 
 ```
 Total Allocation: 320 MB (One Contiguous calloc in Game.exe Address Space)
@@ -316,6 +324,10 @@ In [`code/sdl_main.cpp`](code/sdl_main.cpp), `ExecuteRenderCommands()` iterates 
 ### Collision Pipeline (Broadphase & SAT Narrowphase)
 *Files: [`code/collision_2d.h`](code/collision_2d.h), [`code/collision_2d.cpp`](code/collision_2d.cpp)*
 
+<p align="center">
+  <img src="assets/diagrams/collision_sat_impulse.jpg" alt="Broadphase, SAT Narrowphase, and Impulse Solver" width="850"/>
+</p>
+
 1. **Broadphase (`CollisionResolutionBroadPhaseSIMD`)**:
    - First syncs any dirty body AABBs (`AabbUpdateRequired == true`) in a single $O(N)$ pass directly into `physics_world2D`'s SoA buffers (`AabbMinX`, `AabbMinY`, `AabbMaxX`, `AabbMaxY`).
    - Evaluates `BodyA` against 4 `BodyB` candidates simultaneously (`j += 4`) using `F32x4CmpGt` + `F32x4And` + `F32x4MoveMask`, pushing candidate `contact_pair` records only for set mask bits (with a scalar tail loop for the remaining $0\text{--}3$ bodies).
@@ -336,6 +348,10 @@ Collisions are resolved through sequential impulse formulation (`ResolveCollisio
 
 ### Body Activation & Sleeping System
 *Files: [`code/physics_body_2d.h`](code/physics_body_2d.h), [`code/physics_2d.h`](code/physics_2d.h), [`code/physics_body_2d.cpp`](code/physics_body_2d.cpp), [`code/collision_2d.cpp`](code/collision_2d.cpp), [`code/game.cpp`](code/game.cpp), [`code/config.h`](code/config.h)*
+
+<p align="center">
+  <img src="assets/diagrams/sleep_wake_system.jpg" alt="Body Activation, Sleeping State Machine, and Cascading Wake" width="850"/>
+</p>
 
 To eliminate resting micro-jitter and avoid wasting CPU cycles integrating or narrowphase-testing settled piles, every dynamic body participates in an activation/sleep state machine backed by both an AoS state (`IsSleeping`, `SleepTimer`, `IsCollided`) and a branchless 4-wide SIMD SoA mask (`World->Awake[i]`):
 
@@ -373,6 +389,10 @@ stateDiagram-v2
 
 ### Camera & Coordinate Projection
 *Files: [`code/camera.h`](code/camera.h), [`code/camera.cpp`](code/camera.cpp), [`code/game.cpp`](code/game.cpp), [`code/config.h`](code/config.h)*
+
+<p align="center">
+  <img src="assets/diagrams/camera_projection.jpg" alt="2D Camera Projection, Cursor-Anchored Zoom, and Boundary Culling" width="850"/>
+</p>
 
 The camera is a 2D orthographic center-anchored viewport (`simple_camera`) that maps between world-space physics coordinates and window-space pixel coordinates without allocating memory or mutating physics state.
 
@@ -447,6 +467,10 @@ Screen `(0, 0)` is the top-left of the window, so `(Width * 0.5f, Height * 0.5f)
 ## Portable SIMD & SoA Architecture
 
 *Files: [`code/simd.h`](code/simd.h), [`code/memory.cpp`](code/memory.cpp), [`code/physics_body_2d.h`](code/physics_body_2d.h), [`code/physics_body_2d.cpp`](code/physics_body_2d.cpp), [`code/collision_2d.cpp`](code/collision_2d.cpp)*
+
+<p align="center">
+  <img src="assets/diagrams/soa_simd_layout.jpg" alt="AoS vs SoA Kinematics and Per-Box Planar Corner SIMD Layout" width="850"/>
+</p>
 
 ### Cross-Platform `f32x4` & `u8x16` Abstraction (`code/simd.h`)
 Rather than tying simulation or arena memory code directly to x86 intrinsics, `code/simd.h` provides pure primitive register types—`f32x4` (4×32-bit float) and `u8x16` (16×8-bit byte)—with three compile-time backends:
