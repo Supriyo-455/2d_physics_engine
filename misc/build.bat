@@ -21,7 +21,7 @@ set source_assets=..\assets\
 :: -EHa-      : Disable C++ exceptions
 :: -W4 -WX    : High warnings as errors
 :: -Zi -FC    : Full debug info + full paths for editor error jumping
-set common_compiler=-std:c++20 -nologo -Od -Gm- -GR- -EHa- -W4 -WX -Zi -FC
+set common_compiler=-std:c++20 -nologo -O2 -Gm- -GR- -EHa- -W4 -WX -Zi -FC
 set common_compiler=%common_compiler% -wd4201 -wd4100 -wd4189 -wd4505 -wd4456 -wd4127 -wd4996
 set common_compiler=%common_compiler% -I%third_party_path%include -I%code_path%
 

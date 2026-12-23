@@ -3,6 +3,8 @@
 #ifndef MEMORY_H
 #define MEMORY_H
 
+#include "simd.h"
+
 struct memory_arena
 {
 	uint8* Buffer;

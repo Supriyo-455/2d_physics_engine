@@ -404,6 +404,7 @@ IntegratePhysicsWorld2dSIMD(physics_world2D* World, real32 ElapsedTime)
 	f32x4 Dt = F32x4Set1(ElapsedTime);
 	f32x4 LinearDamp = F32x4Set1(LinearDampFactor);
 	f32x4 AngularDamp = F32x4Set1(AngularDampFactor);
+	f32x4 One = F32x4Set1(1.0f);
 	f32x4 Zero = F32x4Set1(0.0f);
 	
 	uint32 i = 0;
@@ -421,9 +422,11 @@ IntegratePhysicsWorld2dSIMD(physics_world2D* World, real32 ElapsedTime)
 		f32x4 AngV  = F32x4Load(&World->AngularVelocity[i]);
 		
 		// NOTE: Vel = (Vel * LinearDamp + ActiveInvMass * (Gravity * ForceMultiplier * dt + Force * dt)) * Awake
+		// NOTE: Preserve AngularVelocity for static kinematic bodies (Awake == 0) while damping awake dynamic bodies
+		f32x4 EffectiveAngDamp = F32x4Add(F32x4Sub(One, Awake), F32x4Mul(AngularDamp, Awake));
 		Vx   = F32x4Mul(F32x4Add(F32x4Mul(Vx, LinearDamp), F32x4Mul(InvM, F32x4Add(GravX, F32x4Mul(Fx, Dt)))), Awake);
 		Vy   = F32x4Mul(F32x4Add(F32x4Mul(Vy, LinearDamp), F32x4Mul(InvM, F32x4Add(GravY, F32x4Mul(Fy, Dt)))), Awake);
-		AngV = F32x4Mul(F32x4Mul(AngV, AngularDamp), Awake);
+		AngV = F32x4Mul(AngV, EffectiveAngDamp);
 		
 		// NOTE: Pos += Vel * dt; Angle += AngVel * dt
 		Px  = F32x4Add(Px, F32x4Mul(Vx, Dt));
@@ -456,7 +459,14 @@ IntegratePhysicsWorld2dSIMD(physics_world2D* World, real32 ElapsedTime)
 		{
 			World->VelX[i] = 0.0f;
 			World->VelY[i] = 0.0f;
-			World->AngularVelocity[i] = 0.0f;
+			if(World->Bodies[i].IsStatic)
+			{
+				World->Angle[i] += World->AngularVelocity[i] * ElapsedTime;
+			}
+			else
+			{
+				World->AngularVelocity[i] = 0.0f;
+			}
 		}
 		World->ForceX[i] = 0.0f;
 		World->ForceY[i] = 0.0f;

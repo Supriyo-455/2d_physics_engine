@@ -1,27 +1,77 @@
 #include "memory.h"
 
-// TODO: Use SIMD
 void 
 ZeroSize(uint64 Size, void* Ptr)
 {
-	uint8 *Byte = (uint8 *)Ptr;
-    
+	if(!Ptr || Size == 0) return;
+	
+	uint8* Byte = (uint8*)Ptr;
+	u8x16 Zero = U8x16SetZero();
+	
+	while(Size >= 64)
+	{
+		U8x16StoreUnaligned(Byte + 0,  Zero);
+		U8x16StoreUnaligned(Byte + 16, Zero);
+		U8x16StoreUnaligned(Byte + 32, Zero);
+		U8x16StoreUnaligned(Byte + 48, Zero);
+		Byte += 64;
+		Size -= 64;
+	}
+	while(Size >= 16)
+	{
+		U8x16StoreUnaligned(Byte, Zero);
+		Byte += 16;
+		Size -= 16;
+	}
 	while(Size--)
-    {
-        *Byte++ = 0;
-    }
+	{
+		*Byte++ = 0;
+	}
 }
 
-// TODO: Use SIMD
 void 
-MemoryCopy(uint64 Size, void *SourceInit, void *DestInit)
+MemoryCopy(uint64 Size, void* SourceInit, void* DestInit)
 {
-    uint8 *Source = (uint8 *)SourceInit;
-    uint8 *Dest = (uint8 *)DestInit;
-    
-	while(Size--) 
-	{ 
-		*Dest++ = *Source++; 
+	if(!SourceInit || !DestInit || Size == 0 || SourceInit == DestInit) return;
+	
+	const uint8* Source = (const uint8*)SourceInit;
+	uint8* Dest = (uint8*)DestInit;
+	
+	if(Dest > Source && Dest < Source + Size)
+	{
+		Source += Size;
+		Dest   += Size;
+		while(Size--)
+		{
+			*--Dest = *--Source;
+		}
+		return;
+	}
+	
+	while(Size >= 64)
+	{
+		u8x16 C0 = U8x16LoadUnaligned(Source + 0);
+		u8x16 C1 = U8x16LoadUnaligned(Source + 16);
+		u8x16 C2 = U8x16LoadUnaligned(Source + 32);
+		u8x16 C3 = U8x16LoadUnaligned(Source + 48);
+		U8x16StoreUnaligned(Dest + 0,  C0);
+		U8x16StoreUnaligned(Dest + 16, C1);
+		U8x16StoreUnaligned(Dest + 32, C2);
+		U8x16StoreUnaligned(Dest + 48, C3);
+		Source += 64;
+		Dest   += 64;
+		Size   -= 64;
+	}
+	while(Size >= 16)
+	{
+		U8x16StoreUnaligned(Dest, U8x16LoadUnaligned(Source));
+		Source += 16;
+		Dest   += 16;
+		Size   -= 16;
+	}
+	while(Size--)
+	{
+		*Dest++ = *Source++;
 	}
 }
 

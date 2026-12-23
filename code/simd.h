@@ -9,15 +9,56 @@
 
 #include <emmintrin.h>
 
-typedef __m128 f32x4;
+typedef __m128  f32x4;
+typedef __m128i u8x16;
 
-inline f32x4 F32x4Set1(real32 V)                            { return _mm_set1_ps(V); }
+inline u8x16 
+U8x16SetZero()                           
+{ 
+	return _mm_setzero_si128(); 
+}
 
-inline f32x4 F32x4Load(const real32* Ptr)                   { return _mm_load_ps(Ptr); }
-inline f32x4 F32x4LoadUnaligned(const real32* Ptr)          { return _mm_loadu_ps(Ptr); }
+inline u8x16 
+U8x16LoadUnaligned(const uint8* Ptr)     
+{ 
+	return _mm_loadu_si128((const __m128i*)Ptr); 
+}
 
-inline void F32x4Store(real32* Ptr, f32x4 V)               { _mm_store_ps(Ptr, V); }
-inline void F32x4StoreUnaligned(real32* Ptr, f32x4 V)       { _mm_storeu_ps(Ptr, V); }
+inline void  
+U8x16StoreUnaligned(uint8* Ptr, u8x16 V) 
+{ 
+	_mm_storeu_si128((__m128i*)Ptr, V); 
+}
+
+inline f32x4 
+F32x4Set1(real32 V)                            
+{ 
+	return _mm_set1_ps(V); 
+}
+
+inline f32x4 
+F32x4Load(const real32* Ptr)                   
+{ 
+	return _mm_load_ps(Ptr); 
+}
+
+inline f32x4 
+F32x4LoadUnaligned(const real32* Ptr)          
+{ 
+	return _mm_loadu_ps(Ptr); 
+}
+
+inline void 
+F32x4Store(real32* Ptr, f32x4 V)               
+{ 
+	_mm_store_ps(Ptr, V); 
+}
+
+inline void 
+F32x4StoreUnaligned(real32* Ptr, f32x4 V)       
+{ 
+	_mm_storeu_ps(Ptr, V); 
+}
 
 inline f32x4 F32x4Add(f32x4 A, f32x4 B)   { return _mm_add_ps(A, B); }
 inline f32x4 F32x4Sub(f32x4 A, f32x4 B)   { return _mm_sub_ps(A, B); }
@@ -70,6 +111,11 @@ F32x4RotateLeft1(f32x4 V)
 #include <arm_neon.h>
 
 typedef float32x4_t f32x4;
+typedef uint8x16_t  u8x16;
+
+inline u8x16 U8x16SetZero()                           { return vdupq_n_u8(0); }
+inline u8x16 U8x16LoadUnaligned(const uint8* Ptr)     { return vld1q_u8(Ptr); }
+inline void  U8x16StoreUnaligned(uint8* Ptr, u8x16 V) { vst1q_u8(Ptr, V); }
 
 inline f32x4 F32x4Set1(real32 V)                          { return vdupq_n_f32(V); }
 
@@ -85,10 +131,20 @@ inline f32x4 F32x4Mul(f32x4 A, f32x4 B)   { return vmulq_f32(A, B); }
 inline f32x4 F32x4Div(f32x4 A, f32x4 B)   { return vdivq_f32(A, B); }
 inline f32x4 F32x4Sqrt(f32x4 V)           { return vsqrtq_f32(V); }
 
-inline f32x4 F32x4CmpGt(f32x4 A, f32x4 B) { return vreinterpretq_f32_u32(vcgtq_f32(A, B)); }
-inline f32x4 F32x4CmpEq(f32x4 A, f32x4 B) { return vreinterpretq_f32_u32(vceqq_f32(A, B)); }
+inline f32x4 
+F32x4CmpGt(f32x4 A, f32x4 B) 
+{ 
+	return vreinterpretq_f32_u32(vcgtq_f32(A, B)); 
+}
 
-inline f32x4 F32x4And(f32x4 A, f32x4 B)
+inline f32x4 
+F32x4CmpEq(f32x4 A, f32x4 B) 
+{ 
+	return vreinterpretq_f32_u32(vceqq_f32(A, B)); 
+}
+
+inline f32x4 
+F32x4And(f32x4 A, f32x4 B)
 {
 	return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(A), vreinterpretq_u32_f32(B)));
 }
@@ -112,6 +168,23 @@ inline f32x4 F32x4RotateLeft1(f32x4 V)  { return vextq_f32(V, V, 1); }
 #else
 
 union f32x4 { real32 E[4]; uint32 U[4]; };
+struct u8x16 { uint8 E[16]; };
+
+inline u8x16 U8x16SetZero() { return {}; }
+
+inline u8x16
+U8x16LoadUnaligned(const uint8* Ptr)
+{
+    u8x16 R;
+    for(int i = 0; i < 16; i++) R.E[i] = Ptr[i];
+    return R;
+}
+
+inline void
+U8x16StoreUnaligned(uint8* Ptr, u8x16 V)
+{
+    for(int i = 0; i < 16; i++) Ptr[i] = V.E[i];
+}
 
 inline f32x4 
 F32x4Set1(real32 V)                       

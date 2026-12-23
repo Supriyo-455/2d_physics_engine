@@ -43,13 +43,14 @@ UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 		i++)
 	{
 		physics_body2D* B = &World->Bodies[i];
-		if(B->IsStatic || B->IsSleeping) 
+		bool32 IsRotatingStatic = B->IsStatic && !Equals(World->AngularVelocity[i], 0.0f);
+		if((B->IsStatic && !IsRotatingStatic) || B->IsSleeping) 
 			continue;
 		
 		real32 ApproxRadius = (B->Shape == CIRCLE) ? 
 			B->Radius : MAX(B->Width, B->Height) * 0.5f;
 		
-		vec2 LinearVelocity = vec(World->VelX[i], World->VelY[i]);
+		vec2 LinearVelocity = B->IsStatic ? vec(0.0f, 0.0f) : vec(World->VelX[i], World->VelY[i]);
 		real32 Speed = Magnitude(LinearVelocity) + Abs(World->AngularVelocity[i]) * ApproxRadius;
 		
 		if(Speed > MaxSpeed) 
@@ -81,13 +82,14 @@ UpdatePhysicsWorld2d(physics_world2D* World, real32 ElapsedTime, int Iterations)
 		// NOTE: 4-wide SIMD movement / integration pass
 		IntegratePhysicsWorld2dSIMD(World, SubStepTime);
 		
-		// NOTE: Mark awake dynamic bodies dirty for broadphase
+		// NOTE: Mark awake dynamic bodies and rotating static bodies dirty for broadphase
 		for(uint32 i = 0; 
 			i < World->BodyCount; 
 			i++)
 		{
 			physics_body2D* Body = &World->Bodies[i];
-			if(!Body->IsStatic && !Body->IsSleeping)
+			if((!Body->IsStatic && !Body->IsSleeping) ||
+			   (Body->IsStatic && !Equals(World->AngularVelocity[i], 0.0f)))
 			{
 				Body->TransformUpdateRequired = true;
 				Body->AabbUpdateRequired = true;
@@ -241,6 +243,28 @@ InitGameState(game_memory* Memory, game_state* GameState)
                                SpawnConfig::RampRestitution,
                                true,
                                -PI / 4.0f);
+        GameState->BodyColors[GameState->BodyColorsCount++] = GenerateDarkRandomColor();
+        
+        uint32 PropellerIndex = CreateBoxPhysicsBody2D(GameState->World,
+                                                       vec(SpawnConfig::PropellerPosX, SpawnConfig::PropellerPosY),
+                                                       SpawnConfig::PropellerWidth,
+                                                       SpawnConfig::PropellerHeight,
+                                                       SpawnConfig::PlatformDensity,
+                                                       SpawnConfig::PropellerRestitution,
+                                                       true,
+                                                       0.0f);
+        GameState->World->AngularVelocity[PropellerIndex] = SpawnConfig::PropellerAngularVelocity;
+        GameState->BodyColors[GameState->BodyColorsCount++] = GenerateDarkRandomColor();
+        
+        uint32 LowerPropellerIndex = CreateBoxPhysicsBody2D(GameState->World,
+                                                            vec(SpawnConfig::LowerPropellerPosX, SpawnConfig::LowerPropellerPosY),
+                                                            SpawnConfig::LowerPropellerWidth,
+                                                            SpawnConfig::LowerPropellerHeight,
+                                                            SpawnConfig::PlatformDensity,
+                                                            SpawnConfig::LowerPropellerRestitution,
+                                                            true,
+                                                            0.0f);
+        GameState->World->AngularVelocity[LowerPropellerIndex] = SpawnConfig::LowerPropellerAngularVelocity;
         GameState->BodyColors[GameState->BodyColorsCount++] = GenerateDarkRandomColor();
         
         // Spawn a couple of demo falling bodies

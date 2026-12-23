@@ -865,7 +865,8 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 	for(uint32 i = 0; i < BodyCount - 1; i++)
 	{
 		physics_body2D* BodyA = &World->Bodies[i];
-		bool32 AInactive = BodyA->IsStatic || BodyA->IsSleeping;
+		bool32 AStatic = BodyA->IsStatic;
+		bool32 AInactive = (AStatic && Equals(World->AngularVelocity[i], 0.0f)) || BodyA->IsSleeping;
 		
 		real32 AMinXScalar = MinX[i];
 		real32 AMinYScalar = MinY[i];
@@ -902,7 +903,9 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 				
 				uint32 BodyBIndex = j + Lane;
 				physics_body2D* BodyB = &World->Bodies[BodyBIndex];
-				if(!(AInactive && (BodyB->IsStatic || BodyB->IsSleeping)))
+				bool32 BStatic = BodyB->IsStatic;
+				bool32 BInactive = (BStatic && Equals(World->AngularVelocity[BodyBIndex], 0.0f)) || BodyB->IsSleeping;
+				if(!(AStatic && BStatic) && !(AInactive && BInactive))
 				{
 					World->ContactPairs[World->ContactPairsCount++] = CreateContactPair(i, BodyBIndex);
 				}
@@ -912,7 +915,9 @@ CollisionResolutionBroadPhaseSIMD(physics_world2D* World)
 		for(; j < BodyCount; j++)
 		{
 			physics_body2D* BodyB = &World->Bodies[j];
-			if(AInactive && (BodyB->IsStatic || BodyB->IsSleeping))
+			bool32 BStatic = BodyB->IsStatic;
+			bool32 BInactive = (BStatic && Equals(World->AngularVelocity[j], 0.0f)) || BodyB->IsSleeping;
+			if((AStatic && BStatic) || (AInactive && BInactive))
 			{
 				continue;
 			}
@@ -972,6 +977,16 @@ CollisionResolutionNarrowPhase(physics_world2D* World, int SolverIterations = 1)
 						WakeConnectedSleepingBodies(World, BodyBIndex);
 					}
 				}
+			}
+			else if(BodyA->IsStatic && !Equals(World->AngularVelocity[BodyAIndex], 0.0f) && BodyB->IsSleeping)
+			{
+				WakeBody(World, BodyBIndex);
+				WakeConnectedSleepingBodies(World, BodyBIndex);
+			}
+			else if(BodyB->IsStatic && !Equals(World->AngularVelocity[BodyBIndex], 0.0f) && BodyA->IsSleeping)
+			{
+				WakeBody(World, BodyAIndex);
+				WakeConnectedSleepingBodies(World, BodyAIndex);
 			}
 			
 			real32 InvMassA = World->InvMass[BodyAIndex];
