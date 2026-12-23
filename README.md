@@ -86,7 +86,7 @@ chmod +x misc/*.sh
 | **`B`** | Spawn a dynamic box (OBB) at mouse cursor position |
 | **`R`** | Reset scene (clears dynamic bodies, retains static platforms) |
 | **`Space`** | Toggle wireframe rendering mode |
-| **`Left Alt`** | Toggle collision contact highlighting (bodies flash red on contact) |
+| **`Left Alt`** | Toggle active bodies highlight (bodies flash green if active in physics collision) |
 | **`Left Ctrl`** | Cycle profiler modes (`None` &rarr; `Host Profiler` &rarr; `Game Profiler`) |
 | **`Right Mouse Button` + Drag** | Pan camera viewport across the world |
 | **`Mouse Wheel`** | Zoom camera viewport in and out (clamped to zoom bounds) |
